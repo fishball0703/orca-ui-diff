@@ -1,0 +1,31 @@
+/* Shared by the embedded and loopback viewers. Keep the original ui-diff controls. */
+#change-focus { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px }
+#change-focus .tabs button { min-width:0; padding-inline:10px; font-size:13px; height:28px; white-space:nowrap }
+#change-focus .tabs button span { display:inline }
+#change-focus .tabs button svg { width:15px;height:15px }
+#heading { overflow-wrap:anywhere }
+#heading #caption:empty { display:none }
+#heading:has(#change-focus:not([hidden])) {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  column-gap:12px;
+  align-items:center;
+}
+#heading .review-meta { grid-column:1/-1 }
+#heading h2, #heading p { grid-column:1 }
+#heading #change-focus { grid-column:2;grid-row:2/4; margin-top:4px }
+#queue h3 {overflow-wrap:anywhere}
+@container main (max-width:380px) {
+  #heading:has(#change-focus:not([hidden])) {display:block}
+}
+#views .stacked svg {transform:rotate(90deg)}
+@container main (max-width: 920px) {
+  #compare.desktop-pair { --stacked:1 }
+  #compare.desktop-pair #canvas[data-pane="split"] { flex-direction:column }
+  #main:not(.inspect) #compare.desktop-pair:has(#canvas[data-pane="split"]) { min-height:360px }
+}
+@container main (max-width: 350px) {
+  #change-focus .tabs button { padding-inline:7px; gap:4px }
+  #change-focus .tabs button svg { display:none }
+  #change-focus { gap:3px }
+}

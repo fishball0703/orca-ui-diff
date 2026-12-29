@@ -1,0 +1,17 @@
+#views [data-view] {
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#views.sorting-modes [data-view] { cursor: grabbing }
+#views.sorting-modes .moving-mode {
+  position: relative;
+  z-index: 1;
+  color: var(--txt);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line), var(--xs);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #views.sorting-modes [data-view]:not(.moving-mode) { transition: transform 130ms ease-out }
+}

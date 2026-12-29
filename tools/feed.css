@@ -1,0 +1,68 @@
+/* A pale celadon selection keeps the same dark ink in both themes. */
+#queue {
+  --fresh: #eff6f1;
+  --fresh-hover: #e5f1e9;
+  --fresh-selected: #d5ecde;
+  --fresh-ink: #173e2d;
+  --fresh-sub: #38664f;
+}
+:root.dark #queue {
+  --fresh: #202f28;
+  --fresh-hover: #2d4337;
+  --fresh-selected: #cde9d5;
+  --fresh-ink: #ddf6e6;
+  --fresh-sub: #aed7be;
+}
+#queue .entry[data-fresh="true"] {
+  background: var(--fresh);
+  color: var(--fresh-ink);
+}
+#queue .entry[data-fresh="true"]:hover {
+  background: var(--fresh-hover);
+}
+#queue .entry[data-fresh="true"][aria-current="true"] {
+  background: var(--fresh-selected);
+  color: #183b2a;
+  --fresh-sub: #3c644e;
+  --green: #19633d;
+  --red: #982f40;
+  --gold: #7a500e;
+}
+#queue .entry[data-fresh="true"] .subline,
+#queue .entry[data-fresh="true"].open .state svg {
+  color: var(--fresh-sub);
+}
+#queue .entry[data-fresh="true"]:focus-visible {
+  outline-color: var(--fresh-sub);
+}
+#queue .entry[data-fresh="true"] + .entry {
+  margin-top: 2px;
+}
+#queue .subline .choice-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#queue .subline .num { flex: none; white-space: nowrap }
+#queue .subline time {
+  margin-inline-start: auto;
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#queue .entry .text { container: entry-text / inline-size }
+@container entry-text (width < 238px) {
+  #queue .subline { gap: 4px }
+  #queue .capture-year { display: none }
+}
+/* The icon and accessible name still convey the decision. */
+@container entry-text (width < 204px) {
+  #queue .subline:has(.capture-date) .choice-label { display: none }
+}
+@container entry-text (width < 166px) {
+  #queue .subline:has(time) .choice-label { display: none }
+}
+@container entry-text (width < 128px) {
+  #queue .capture-date { display: none }
+}

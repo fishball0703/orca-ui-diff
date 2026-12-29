@@ -1,0 +1,5 @@
+[
+ {"id":"UI-01","area":"第一轮 · 手机","type":"fix","title":"专业版按钮终于露全了","caption":"原来有 50 px 被卡片裁掉。修完后按钮完整了，但请留意上下两张卡片的颜色。","before":"UI-01-before.png","after":"UI-01-after.png"},
+ {"id":"UI-02","area":"第一轮 · 桌面","type":"fix","title":"桌面端的三个按钮也都变绿了","caption":"原本只想修手机端。共用样式让三个套餐都像推荐项，建议选 Needs work，要求恢复两侧的白色按钮。","before":"UI-02-before.png","after":"UI-02-after.png"},
+ {"id":"UI-03","area":"第二轮 · 手机","type":"fix","title":"只保留中间的修复","caption":"左图是第一轮，右图是修正后。个人版和团队版恢复白底，专业版仍完整显示。可选 Take 保留这个版本。","before":"UI-03-before.png","after":"UI-03-after.png"}
+]

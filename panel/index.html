@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>UI Diff</title>
+  <link rel="stylesheet" href="./review.css">
+  <link rel="stylesheet" href="./panel.css">
+</head>
+<body>
+  <section lang="zh-CN" id="waiting" aria-live="polite">
+    <svg id="empty-mark" aria-hidden="true" hidden width="38" height="38" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="3" y="6" width="26" height="20" rx="3"/><path d="M16 3v26M7 12h5M7 16h3M20 12h5M20 16h5M20 20h3"/></svg>
+    <h2 id="wait-title">正在载入 UI Diff…</h2>
+    <p id="wait-text" class="subtle"></p>
+    <div id="preview-choices" role="group" aria-labelledby="wait-title" hidden></div>
+    <button id="start-preview" class="action primary" hidden>启动预览</button>
+    <div class="row" id="wait-buttons" hidden>
+      <button id="manage" class="action">项目设置</button>
+      <button id="back-to-feed" class="inline" lang="zh-CN" aria-label="返回列表" title="返回列表" hidden>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
+        <span>返回列表</span>
+      </button>
+      <button id="refresh" class="action primary">重新截图</button>
+    </div>
+    <button id="example" class="textlink" hidden>查看 Folio 示例</button>
+    <div id="baseline" hidden></div>
+  </section>
+  <button lang="zh-CN" id="pending" class="action primary" hidden>查看新变化</button>
+  <div id="review"></div>
+  <template id="quick-tools">
+    <button class="action" id="quick-refresh" title="刷新截图" aria-label="刷新截图" lang="zh-CN">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.2 6.6M20 4v7h-7"/></svg>
+      <span>刷新</span>
+    </button>
+  </template>
+  <dialog id="launch-dialog" lang="zh-CN" aria-labelledby="launch-title">
+    <h2 id="launch-title">启动项目预览</h2>
+    <p id="launch-note"></p>
+    <code id="launch-command"></code>
+    <p class="subtle">该命令及关联脚本会使用你的本机账户权限运行。仅在信任这个项目时启动。</p>
+    <div class="row">
+      <button id="launch-cancel" class="action">取消</button>
+      <button id="launch-confirm" class="action primary">启动并截图</button>
+    </div>
+  </dialog>
+  <dialog lang="zh-CN" id="source-dialog" aria-labelledby="source-title">
+    <form id="connect">
+      <div class="bar"><h2 id="source-title">连接项目</h2><button type="button" class="textlink" id="cancel">关闭</button></div>
+      <div id="sources" hidden></div>
+      <div class="bar" id="address"><label for="url">本机页面地址</label>
+        <button type="button" id="find" class="textlink">自动查找</button>
+      </div>
+      <input id="url" required type="url" autocomplete="off" placeholder="http://localhost:5173">
+      <div id="suggestions" hidden></div>
+      <p role="alert" id="problem" hidden></p>
+      <button class="action primary" id="record" type="submit">连接项目</button>
+    </form>
+    <div class="bar" id="monitor" hidden>
+      <button class="action" id="pause">开启自动刷新</button>
+      <button class="action" id="new-base">更新基准</button>
+    </div>
+    <button id="compare-base" class="textlink" hidden>与基准对比</button>
+    <details id="annotated-comparisons" hidden>
+      <summary>带批注的基准对比</summary>
+      <div id="annotated-list"></div>
+    </details>
+    <form id="capture-options" hidden>
+      <div class="bar" id="capture-title">
+        <strong>桌面截图</strong>
+        <button type="button" class="textlink" id="standard-size">使用 1440 × 900</button>
+      </div>
+      <div id="dimensions">
+        <label>宽度<input type="number" id="desktop-width" min="800" max="2560" required></label>
+        <span aria-hidden="true">×</span>
+        <label>高度<input type="number" id="desktop-height" min="500" max="1600" required></label>
+      </div>
+      <label class="option"><input id="full-page" type="checkbox">截取整页</label>
+      <label class="option"><input id="include-mobile" type="checkbox">手机截图（390 × 844）</label>
+      <button class="action primary" type="submit" id="apply-profile">应用并截图</button>
+    </form>
+    <button id="leave-example" class="textlink" hidden>退出示例</button>
+    <button id="demo" class="textlink" hidden>查看 Folio 示例</button>
+  </dialog>
+  <script src="./viewer.js"></script>
+  <script src="./panel.js"></script>
+</body>
+</html>

@@ -1,0 +1,67 @@
+{
+  "manifestVersion": 2,
+  "id": "visual-changes",
+  "name": "UI Diff",
+  "version": "1.0.0",
+  "description": "See what changed in your UI.",
+  "engines": {
+    "orca": ">=1.4.291"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "worker.mjs",
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    }
+  ],
+  "contributes": {
+    "events": [
+      {
+        "on": "workspace.changed"
+      }
+    ],
+    "panels": [
+      {
+        "id": "visual-changes",
+        "title": "UI Diff",
+        "icon": {
+          "path": "M3 4h18v16H3z M12 2v20 M6 9h3 M6 12h2 M15 9h3 M15 12h3 M15 15h3"
+        },
+        "entry": "panel/index.html",
+        "ui": "html"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "visual-status",
+        "icon": "layers",
+        "text": "UI Diff",
+        "tooltip": "See what changed in your UI."
+      }
+    ]
+  },
+  "publisher": "fishball0703",
+  "cover": {
+    "path": "media/cover.png",
+    "alt": "UI Diff’s slider splits a sculptural gallery between its original ivory theme and its new jade theme."
+  },
+  "screenshots": [
+    {
+      "path": "media/slider.png",
+      "alt": "The newest change is selected in the sidebar, with a draggable divider over the gallery.",
+      "caption": "Drag the slider to compare both versions."
+    },
+    {
+      "path": "media/focus.png",
+      "alt": "The gallery button changes from an outlined See details to a solid View study.",
+      "caption": "Select a change to see it up close."
+    },
+    {
+      "path": "media/decisions.png",
+      "alt": "Two changes accepted and one note asking to restore the original button label, ready to copy.",
+      "caption": "Copy your review notes for your coding agent."
+    }
+  ],
+  "license": "MIT"
+}

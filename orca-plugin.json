@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "visual-changes",
   "name": "UI Diff",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "See what changed in your UI.",
   "engines": {
     "orca": ">=1.4.291"
@@ -41,7 +41,6 @@
       }
     ]
   },
-  "publisher": "fishball0703",
   "cover": {
     "path": "media/cover.png",
     "alt": "UI Diff’s slider splits a sculptural gallery between its original ivory theme and its new jade theme."

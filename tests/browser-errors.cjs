@@ -63,3 +63,84 @@ for(const engine of ['auto','webkit'])test(engine+' excludes broken script graph
   assert.deepEqual(mixed.checked,[origin+'/blank',origin+'/optional'])
   assert.equal(mixed.views[1].elements[0][0],'Save')
 })
+
+test('a pinned WebGL graph renders real pixels without retrying the project URL', {timeout:30000},async t=>{
+  const {PNG}=require('pngjs')
+  const root=fs.mkdtempSync(join(process.env.TMPDIR,'browser-canvas-'))
+  let visits=0
+  const server=createServer((req,res)=>{
+    if(req.url!=='/graph')return res.writeHead(404).end()
+    visits++
+    res.writeHead(200,{'content-type':'text/html'}).end(`<!doctype html>
+      <style>body{margin:0}</style><canvas width="80" height="40"></canvas>
+      <script>
+        const gl=document.querySelector('canvas').getContext('webgl2',{preserveDrawingBuffer:true})
+        gl.clearColor(1,0,0,1)
+        gl.clear(gl.COLOR_BUFFER_BIT)
+      </script>`)
+  })
+  t.after(()=>{server.close();fs.rmSync(root,{recursive:true,force:true})})
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  const url='http://127.0.0.1:'+server.address().port+'/graph'
+  const take=(out,base)=>capture({url,out:join(root,out),profile:{width:800,height:500},
+    pages:[{url,tag:'',singlePage:true,base}]})
+  await take('first')
+  const image=PNG.sync.read(fs.readFileSync(join(root,'first','desktop.png')))
+  const pixel=(x,y)=>image.data.readUInt32BE((y*image.width+x)*4)
+  assert.equal(pixel(0,0),0xff0000ff)
+  assert.equal(pixel(79,39),0xff0000ff)
+  assert.equal(pixel(80,40),0xffffffff)
+  const again=await take('second',join(root,'first'))
+  assert.equal(again.views[0].comparable,true)
+  assert.equal(again.views[0].changed,0)
+  assert.equal(visits,2)
+})
+
+for(const engine of ['auto','webkit'])test(engine+' captures decoded badges and stable small edits in one navigation',{
+  skip:engine==='webkit' && process.platform!=='darwin',timeout:30000
+},async t=>{
+  const root=fs.mkdtempSync(join(process.env.TMPDIR,'late-badges-'))
+  let phase=0,visits=0
+  const server=createServer((req,res)=>{
+    if(req.url==='/tick')return setTimeout(()=>res.end('ok'),35)
+    if(req.url==='/badge.svg'){
+      const send=()=>res.writeHead(200,{'Content-Type':'image/svg+xml'}).end(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><circle cx="10" cy="10" r="9" fill="blue"/></svg>')
+      return phase===1?setTimeout(send,580):send()
+    }
+    if(req.url!=='/')return res.writeHead(404).end()
+    visits++
+    // Offscreen WebKit throttles page timers. Drive real changes via the server.
+    if(phase===3)return res.writeHead(200,{'Content-Type':'text/html'}).end(`<!doctype html>
+      <body><script>async function tick(){for(let n=1;n<=60;n++){await fetch('/tick');document.body.textContent='frame '+n}}tick()</script></body>`)
+    res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'}).end(`<!doctype html>
+      <style>body{margin:0}img{position:absolute;left:60px}</style>
+      <div style="position:absolute;left:250px;top:60px">${phase===2?'B':'A'}</div>
+      <div style="position:absolute;left:460px;top:80px;width:1px;height:8px;background:${phase===2?'#111':'#fff'}"></div>
+      <script>
+        setTimeout(()=>{for(let i=0;i<${phase===2?3:4};i++){
+          const img=new Image(20,20);img.style.top=(70+90*i)+'px'
+          img.src='/badge.svg'; document.body.append(img)
+        }},120)
+      </script>`)
+  })
+  t.after(()=>{server.close();fs.rmSync(root,{recursive:true,force:true})})
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  const url='http://127.0.0.1:'+server.address().port+'/'
+  async function take(n){
+    phase=n
+    const result=await capture({url,engine,out:join(root,'s'+n),profile:{width:800,height:500},
+      pages:[{url,singlePage:true,tag:'',base:n?join(root,'s0'):null}],extend:async()=>{}})
+    return result.views[0]
+  }
+  await take(0)
+  assert.equal((await take(1)).changed,0)
+  const edits=await take(2)
+  assert.equal(edits.regions.length,3)
+  assert.ok(edits.regions.some(r=>r.w===1 && r.h===8))
+  await assert.rejects(take(3),/预览地址仍在加载/)
+  assert.equal(fs.existsSync(join(root,'s3','desktop.png')),false)
+  assert.equal(visits,4)
+})

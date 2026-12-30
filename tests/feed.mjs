@@ -30,7 +30,9 @@ test('newest entries lead one searchable review, with original screenshots and i
   }
   const calls={}
   const review=await startViewer(parts[0].root,h=>handle=h,{panelOnly:true,feed:parts})
-  const state={ready:true,version:1,scopeId:1,review,mode:'recent',rounds:parts}
+  const url='http://127.0.0.1:3300/'
+  const state={ready:true,version:1,scopeId:1,review,mode:'recent',rounds:parts,url,tracking:'site',
+    views:[{url,path:'/'},{url:url+'timeline',path:'/timeline'}]}
   reviewHandlers({panels:{handle(n,f){calls[n]=f}}},version=>({version:1,url:review}))
   calls.view=calls.health=()=>state
   const errors=[],assets=[]
@@ -66,11 +68,25 @@ test('newest entries lead one searchable review, with original screenshots and i
   await loaded(p)
   assert.equal(new Set(assets).size,2)
   assert.equal(await p.locator('#title').innerText(),'之前 1')
+  assert.ok((await p.locator('#switch-trigger').ariaSnapshot()).includes('当前地址 '+url+'timeline"'))
+  // A historical selection owns the only highlight. Other pending rows
+  // distinguish recency through their markers alone.
+  const background=el=>getComputedStyle(el).backgroundColor
+  const marker=el=>getComputedStyle(el.querySelector('.state'),'::before').backgroundColor
+  assert.equal(await row(p,'01').evaluate(background),await p.locator('#queue').evaluate(el=>{
+    const c=getComputedStyle(el).getPropertyValue('--queue-selected').trim()
+    return 'rgb('+c.slice(1).match(/../g).map(n=>parseInt(n,16)).join(', ')+')'
+  }))
+  assert.equal(await row(p,'13').evaluate(background),'rgba(0, 0, 0, 0)')
+  assert.equal(await row(p,'02').evaluate(background),'rgba(0, 0, 0, 0)')
+  assert.equal(await row(p,'13').evaluate(marker),await row(p,'01').evaluate(background))
+  assert.notEqual(await row(p,'13').evaluate(marker),await row(p,'02').evaluate(marker))
   await p.locator('#feedback').click()
   await p.locator('#note').fill('旧记录')
   await row(p,'13').click()
   await p.waitForSelector('#save:has-text("Saved locally")')
   assert.equal(await row(p,'01').locator('time').textContent(),'12/28 08:01')
+  assert.ok((await p.locator('#switch-trigger').ariaSnapshot()).includes('当前地址 '+url+'"'))
   assert.equal(await p.locator('#note').inputValue(),'')
   assert.equal(JSON.parse(await readFile(join(root,'older','decisions.json'))).entries['UI-01'].note,'旧记录')
   await p.click('[data-choice="take"]')

@@ -63,6 +63,8 @@
 
   function waiting(title,detail='',actions=true) {
     el('start-preview').hidden=el('empty-mark').hidden=el('example').hidden=true
+    el('entry').hidden=true
+    el('manage').hidden=false
     el('manage').textContent='项目设置'
     el('refresh').textContent='刷新'
     el('refresh').classList.add('primary')
@@ -105,22 +107,177 @@
     list.hidden=false
   }
   function dispose() {
+    closeSwitch()
+    el('wait-title').replaceChildren()
     back.hidden=true
     el('refresh').before(back)
     clearTimeout(noticeTimer)
     controller?.abort()
     controller=viewer=shown=null
+    reviewPath=null
     root.replaceChildren()
     document.body.classList.remove('drawer','folded','dragging')
     document.documentElement.classList.toggle('dark',hostTheme.matches)
     document.title='UI Diff'
     el('pending').hidden=true
   }
-  let launchPlan
+  let launchPlan,binding
+  const bindDialog=el('bind-dialog')
+  // The switcher is shared by the baseline title and the viewer's live topic.
+  const switcher=el('switcher'),switchField=el('switch-url'),switchList=el('switch-list')
+  let switchRequest=0,deferredPreview,previewUrl
+  function previewView(s){
+    return s.views?.find(v=>v.url===previewUrl)||s.views?.[0]
+  }
+  function showPage(url){
+    if(viewer&&!viewer.canLeave())return switchProblem('请先保存本轮意见。')
+    closeSwitch()
+    previewUrl=url
+    receive(latest,true).then(()=>el('switch-trigger')?.focus({preventScroll:true}))
+  }
+  let reviewPath
+  function currentAddress(){
+    if(!viewer)return previewView(latest)?.url || latest.url
+    // Match a captured URL, never construct an address from a page title.
+    const view=reviewPath && latest.views?.find(v=>v.path===reviewPath)
+    return view?.url || latest.url
+  }
+  function updateAddress(){
+    const hint=el('switch-trigger')?.querySelector('.sr')
+    if(hint)hint.textContent='切换前端，当前地址 '+currentAddress()
+  }
+  function addSwitch(label){
+    const button=el('switch-control').content.firstElementChild.cloneNode(true)
+    button.title='切换前端'
+    const hint=document.createElement('span')
+    hint.className='sr'
+    button.append(hint)
+    button.onclick=()=>switcher.hidden?openSwitch():closeSwitch(true)
+    button.onkeydown=e=>{
+      if(e.key==='ArrowDown'){
+        e.stopPropagation();e.preventDefault()
+        if(switcher.hidden)openSwitch()
+        else switchField.focus()
+      }
+    }
+    label.replaceWith(button)
+    button.prepend(label)
+    updateAddress()
+  }
+  function switchProblem(message='',invalid=false){
+    const warning=el('switch-problem')
+    warning.hidden=!message
+    warning.textContent=message
+    if(invalid)switchField.setAttribute('aria-invalid','true')
+    else switchField.removeAttribute('aria-invalid')
+  }
+  function closeSwitch(restore=false){
+    if(switcher.hidden)return
+    switchRequest++
+    switcher.hidden=true
+    switchList.replaceChildren()
+    switchField.value=''
+    switchProblem()
+    const trigger=el('switch-trigger')
+    trigger?.setAttribute('aria-expanded','false')
+    if(restore)trigger?.focus({preventScroll:true})
+    const next=deferredPreview
+    deferredPreview=null
+    if(next)queueMicrotask(async()=>{
+      if(next.scopeId!==latest?.scopeId || next.version<=latest.version)return
+      await receive(next)
+      if(restore && document.activeElement===document.body)el('switch-trigger')?.focus({preventScroll:true})
+    })
+  }
+  function positionSwitch(){
+    if(switcher.hidden)return
+    const trigger=el('switch-trigger')
+    if(!trigger)return closeSwitch()
+    const r=trigger.getBoundingClientRect()
+    const left=el('wait-title').contains(trigger)?r.left+(r.width-switcher.offsetWidth)/2:r.left
+    const below=innerHeight-r.bottom-14,above=r.top-14
+    const flip=below<Math.min(switcher.scrollHeight,240) && above>below
+    switcher.style.maxHeight=Math.max(0,flip?above:below)+'px'
+    switcher.style.left=Math.max(8,Math.min(left,innerWidth-switcher.offsetWidth-8))+'px'
+    switcher.style.top=(flip?r.top-6-switcher.offsetHeight:r.bottom+6)+'px'
+  }
+  function appendAddress(url,current,preview=false){
+    const u=new URL(url)
+    const button=document.createElement('button')
+    button.type='button'
+    button.title=url
+    button.setAttribute('aria-current',String(current))
+    const mark=document.createElement('span')
+    mark.setAttribute('aria-hidden','true')
+    if(current)mark.innerHTML='<svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>'
+    const text=document.createElement('span')
+    text.textContent=u.host+(u.pathname==='/' && !u.hash?'':u.pathname+u.hash)
+    button.append(mark,text)
+    button.disabled=connecting
+    button.onclick=preview?()=>showPage(url):()=>change('connect',url)
+    switchList.append(button)
+  }
+  async function openSwitch(){
+    const request=++switchRequest,trigger=el('switch-trigger')
+    const current=latest.url
+    if(connecting)return
+    switchList.replaceChildren()
+    const pages=new Set(latest.tracking==='site'&&!latest.offline?latest.views?.map(v=>v.url).filter(Boolean):[])
+    if(pages.size){
+      const selected=currentAddress()
+      for(const url of pages)appendAddress(url,url===selected,true)
+    }else if(current)appendAddress(current,true)
+    trigger.setAttribute('aria-expanded','true')
+    switcher.hidden=false
+    positionSwitch()
+    switchField.focus({preventScroll:true})
+    try{
+      const project=await rpc('project')
+      if(request!==switchRequest || !project?.same)return
+      for(const url of new Set(project.urls))if(url!==current&&!pages.has(url)&&(!pages.size||new URL(url).origin!==new URL(current).origin))appendAddress(url,false)
+      positionSwitch()
+    }catch(e){if(request===switchRequest)switchProblem(message(e))}
+  }
+  el('switch-form').onsubmit=e=>{e.preventDefault();change('connect',switchField.value.trim(),undefined,switchField)}
+  switcher.onkeydown=e=>{
+    e.stopPropagation()
+    if(e.isComposing)return
+    if(e.key==='Escape'){e.preventDefault();closeSwitch(true)}
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+      e.preventDefault()
+      const items=[...switchList.children,switchField]
+      const i=items.indexOf(e.target)
+      items[(i+(e.key==='ArrowDown'?1:-1)+items.length)%items.length].focus()
+    }
+  }
+  function dismissSwitch(e){
+    if(switcher.hidden || bindDialog.open || switcher.contains(e.target) || el('switch-trigger')?.contains(e.target))return
+    closeSwitch()
+  }
+  document.addEventListener('pointerdown',dismissSwitch,true)
+  document.addEventListener('focusin',dismissSwitch,true)
+  window.addEventListener('resize',positionSwitch)
+  new ResizeObserver(positionSwitch).observe(switcher)
+  function offerBinding(info){
+    binding=info
+    el('bind-title').textContent=info.changed?'预览服务已更换':'确认连接'
+    const service=info.service?' Docker 服务「'+info.service+'」':'工作区外的本机服务'
+    el('bind-message').textContent='将'+service+'绑定到「'+info.workspace+'」'+(info.tracking==='site'?'并跟踪同一来源的多个页面？':'并记住此页面？')
+    const address=new URL(info.url)
+    el('bind-url').replaceChildren(address.origin,document.createElement('wbr'),address.pathname+address.hash)
+    bindDialog.showModal()
+    el('bind-cancel').focus()
+  }
   function leaveScope(){
+    previewUrl=null
     // Send delayed edits to the old review by version, even when an Orca
     // workspace switch happens with a note or dialog open.
     renders={}
+    connectingState(false)
+    bindDialog.close()
+    binding=null
+    el('entry-url').value=''
+    el('entry-url').removeAttribute('aria-invalid')
     settings.close()
     el('launch-dialog').close()
     launchPlan=null
@@ -150,7 +307,19 @@
   function emptyStatus(s){
     clearTimeout(noticeTimer)
     const problem=failure(s)
-    el('wait-title').textContent=s.offline?problem:problem?'截图失败':s.newViews?.length||!s.hasBase?'基准截图':'暂无变化'
+    const title=s.offline?problem:problem?'截图失败':s.newViews?.length||!s.hasBase?'基准截图':'暂无变化'
+    const heading=el('wait-title')
+    if(s.url && !s.demo){
+      if(!heading.querySelector('#switch-trigger')){
+        const label=document.createElement('span')
+        heading.replaceChildren(label)
+        addSwitch(label)
+      }
+      const view=previewView(s)
+      const label=heading.querySelector('#switch-trigger span')
+      label.textContent=s.tracking==='site'&&view?.url&&!problem?
+        (s.review?'页面截图':title)+' · '+new URL(view.url).pathname:title
+    }else heading.textContent=title
     el('wait-text').textContent=s.offline?'':problem
     el('refresh').textContent=s.offline?'重连':problem?'重试':'刷新'
     el('start-preview').hidden=!s.plan
@@ -189,6 +358,7 @@
       button.onclick=openSettings
       root.querySelector('#rail .left').append(button)
     }else{
+      if(s.url)addSwitch(el('topic'))
       root.querySelector('#rail .left').append(el('quick-tools').content.cloneNode(true))
       showBack(s)
       el('quick-refresh').onclick=()=>change(latest.offline?'reconnect':'refresh')
@@ -213,6 +383,7 @@
       viewer.toast('请先保存本轮意见。')
       return
     }
+    if(s.version!==shown?.version)previewUrl=null
     dispose()
     if(s.busy && !s.ready){
       waiting(s.reason==='启动预览'?'正在启动预览…':'正在截图…','',false)
@@ -228,7 +399,16 @@
           const buttons=[...el('preview-choices').querySelectorAll('button')]
           ;(buttons.find(b=>b.title===previous)||buttons[0])?.focus()
         }
-        el('manage').textContent='输入地址'
+        el('manage').textContent='输入端口或地址'
+        el('refresh').textContent='重新查找'
+        el('refresh').classList.remove('primary')
+        return
+      }
+      if(s.idle && s.workspace && !failed && !s.plan){
+        waiting('连接前端')
+        if(s.suggestion && !el('entry-url').value)el('entry-url').value=s.suggestion
+        el('entry').hidden=false
+        el('manage').hidden=true
         el('refresh').textContent='重新查找'
         el('refresh').classList.remove('primary')
         return
@@ -237,7 +417,7 @@
       waiting(title,failed&&!s.offline?failed:s.plan?s.workspace:'')
       el('empty-mark').hidden=el('example').hidden=!s.idle
       el('start-preview').hidden=!s.plan
-      el('manage').textContent=s.idle?'输入地址':'项目设置'
+      el('manage').textContent=s.idle?'输入端口或地址':'项目设置'
       el('refresh').textContent=s.idle?'重新查找':s.offline?'重连':'刷新'
       el('refresh').classList.toggle('primary',!s.plan)
       return
@@ -246,20 +426,24 @@
       waiting(s.demo?'正在载入示例…':'正在截图…','',false)
       return
     }
-    if(!s.review) {
+    if(!s.views?.some(v=>v.url===previewUrl))previewUrl=null
+    if(!s.review || previewUrl) {
       waiting('')
       emptyStatus(s)
       if(s.views?.length) {
-        const data=await readParts('image',{version:s.version,id:s.views[0].id,kind:'after'})
+        const view=previewView(s)
+        const data=await readParts('image',{version:s.version,id:view.id,kind:'after'})
+        if(view.id!==previewView(latest)?.id)return
         if(s.scopeId!==latest.scopeId || s.version!==latest.version)return
         const image=new Image()
-        image.alt='桌面端截图'
+        image.alt=(view.path||'')+' 页面截图'
         image.src='data:image/png;base64,'+data
         el('baseline').replaceChildren(image)
         el('baseline').hidden=false
       }
       shown=s
-      showBack(s)
+      if(s.review)back.hidden=false
+      else showBack(s)
       return
     }
     const {DATA,IMAGES}=JSON.parse(await readParts('review.data',catalog(s)))
@@ -275,6 +459,11 @@
     root.hidden=false
     const mounted=await window.mountReview({
       root:host,DATA,IMAGES,hostTheme,saveFile,signal,openSettings:s.demo?null:openSettings,
+      onPageChange:path=>{
+        if(signal.aborted)return
+        reviewPath=path
+        updateAddress()
+      },
       loadImage:key=>readParts('review.image',{version:s.version,key}),
       scope:s.demo?'folio-live':s.sessionId||String(s.time),
       fetch:async(path,{method='GET',body}={})=>{
@@ -293,6 +482,12 @@
   // A capture can finish while a previous catalog is still being decoded.
   async function receive(state,force=false) {
     if(!state || state.version<(latest?.version??0))return
+    // Hold a same-page background capture while the user is typing.
+    // A real workspace/connection change must still dismiss the old picker.
+    if(!switcher.hidden && !force && latest?.scopeId===state.scopeId && latest.url===state.url && state.version>latest.version){
+      if(!deferredPreview || state.version>=deferredPreview.version)deferredPreview=state
+      return
+    }
     if(latest && latest.scopeId!==state.scopeId)leaveScope()
     latest=state
     if(settings.open)showPages(state)
@@ -376,7 +571,8 @@
   async function openSettings(){
     viewer?.closeDrawer()
     tell('')
-    el('url').value=latest?.url||''
+    el('url').removeAttribute('aria-invalid')
+    el('url').value=latest?.tracking==='site'?(new URL(latest.url).port||'80'):latest?.url||''
     const active=!latest?.demo && !latest?.idle
     el('monitor').hidden=el('demo').hidden=el('capture-options').hidden=!active
     if(active){
@@ -396,24 +592,84 @@
     if(!active)el('url').focus()
     await findPreview(false)
   }
-  async function change(action,value=''){
+  let connecting=false
+  function connectingState(busy){
+    connecting=busy
+    switcher.setAttribute('aria-busy',String(busy))
+    for(const b of switcher.querySelectorAll('button'))b.disabled=busy
+    switchField.readOnly=busy
+  }
+  async function change(action,value='',token,field){
+    if(action!=='connect')return requestChange(action,value,token)
+    if(connecting)return
+    const scope=latest?.scopeId
+    connectingState(true)
+    switchProblem()
+    try{await requestChange(action,value,token,field)}
+    finally{if(scope===latest?.scopeId)connectingState(false)}
+  }
+  async function requestChange(action,value,token,field){
     const scopeId=latest?.scopeId
     const saved=!viewer || await viewer.flush()
     if(scopeId!==latest?.scopeId)return
     if(!saved){if(settings.open)tell('请先保存本轮意见。');else viewer.toast('请先保存本轮意见。');return}
     try{
-      const state=await rpc('change',scopeId==null?{action,value}:{action,value,scopeId})
+      const request={action,value}
+      if(scopeId!=null)request.scopeId=scopeId
+      if(token)request.token=token
+      const state=await rpc('change',request)
       if(scopeId!==latest?.scopeId)return
+      if(state.confirm)return offerBinding(state.confirm)
       if(state.actionError)throw Error(state.actionError)
+      if(action==='auto' && state.idle && !state.error && !state.plan && !state.choices?.length && !el('entry').hidden){
+        el('wait-text').textContent='未找到预览，请启动项目或输入本机地址。'
+        return
+      }
+      if(action==='connect')closeSwitch(true)
       if(action!=='pause' && settings.open)settings.close()
       if(action==='reconnect' && state.offline && !state.busy && viewer)viewer.toast('还没找到可用的预览。')
       await receive(state,!['pause','reconnect','refresh'].includes(action) && !state.busy && state.version!==shown?.version)
     }catch(e){
       if(scopeId!==latest?.scopeId)return
-      if(settings.open)tell(message(e))
+      if(!switcher.hidden)switchProblem(message(e),field===switchField)
+      else if(settings.open)tell(message(e))
       else if(viewer)viewer.toast(message(e))
       else {el('wait-text').textContent=message(e);el('start-preview').disabled=false}
+      if(field && !token){
+        field.setAttribute('aria-invalid','true')
+        field.focus()
+      }
     }
+  }
+  el('entry').onsubmit=async e=>{
+    e.preventDefault()
+    const button=el('entry').querySelector('button')
+    if(button.disabled)return
+    button.disabled=true
+    el('wait-text').textContent=''
+    try{await change('connect',el('entry-url').value.trim(),undefined,el('entry-url'))}finally{button.disabled=false}
+  }
+  bindDialog.addEventListener('keydown',e=>e.stopPropagation())
+  switchField.oninput=()=>switchProblem()
+  el('entry-url').oninput=()=>{
+    el('entry-url').removeAttribute('aria-invalid')
+    el('wait-text').textContent=''
+  }
+  el('url').oninput=()=>{el('url').removeAttribute('aria-invalid');tell('')}
+  bindDialog.addEventListener('close',()=>{
+    // A queued close event can arrive after a second submit has reopened the dialog.
+    if(!binding || bindDialog.open)return
+    binding=null
+    if(!switcher.hidden)switchField.focus()
+    else if(settings.open)el('url').focus()
+    else if(!el('entry').hidden)el('entry-url').focus()
+  })
+  el('bind-cancel').onclick=()=>bindDialog.close()
+  el('bind-confirm').onclick=()=>{
+    const info=binding
+    binding=null
+    bindDialog.close()
+    if(info)change('connect',info.url,info.token)
   }
   el('start-preview').onclick=offerLaunch
   el('launch-cancel').onclick=()=>el('launch-dialog').close()
@@ -424,7 +680,7 @@
   el('example').onclick=()=>change('demo')
   el('manage').onclick=openSettings
   el('cancel').onclick=()=>settings.close()
-  el('connect').onsubmit=e=>{e.preventDefault();change('connect',el('url').value.trim())}
+  el('connect').onsubmit=e=>{e.preventDefault();change('connect',el('url').value.trim(),undefined,el('url'))}
   el('standard-size').onclick=()=>{
     el('desktop-width').value=1440
     el('desktop-height').value=900
@@ -439,10 +695,14 @@
     })
   }
   el('compare-base').onclick=()=>change('compare','total')
-  back.onclick=()=>change('compare','recent')
+  back.onclick=()=>previewUrl&&latest.review?showPage(null):change('compare','recent')
   el('pause').onclick=()=>change('pause')
   el('new-base').onclick=()=>change('base')
-  el('refresh').onclick=()=>change(latest?.idle?'auto':latest?.demo?'demo':latest?.offline?'reconnect':'refresh')
+  el('refresh').onclick=async()=>{
+    el('refresh').disabled=true
+    try{await change(latest?.idle?'auto':latest?.demo?'demo':latest?.offline?'reconnect':'refresh')}
+    finally{el('refresh').disabled=!!latest?.busy}
+  }
   el('demo').onclick=()=>change('demo')
   el('pending').onclick=()=>receive(latest,true)
   settings.addEventListener('keydown',e=>e.stopPropagation())
@@ -451,11 +711,11 @@
   // An open idle panel can pick up a dev server started after the plugin.
   let looking=false
   setInterval(async()=>{
-    if(!latest || latest.demo || latest.busy || looking || settings.open || el('launch-dialog').open || document.hidden)return
+    if(!latest || latest.demo || latest.busy || looking || !switcher.hidden || bindDialog.open || settings.open || el('launch-dialog').open || document.hidden)return
     looking=true
     try{
       const state=await rpc(latest.idle?'view':'health')
-      if(state && (state.scopeId!==latest.scopeId||state.version!==latest.version||state.offline!==latest.offline||state.idle!==latest.idle||state.busy!==latest.busy||state.workspace!==latest.workspace||state.plan?.fingerprint!==latest.plan?.fingerprint||JSON.stringify(state.choices)!==JSON.stringify(latest.choices)))await receive(state)
+      if(state && (state.scopeId!==latest.scopeId||state.version!==latest.version||state.offline!==latest.offline||state.idle!==latest.idle||state.busy!==latest.busy||state.workspace!==latest.workspace||state.suggestion!==latest.suggestion||state.plan?.fingerprint!==latest.plan?.fingerprint||JSON.stringify(state.choices)!==JSON.stringify(latest.choices)))await receive(state)
     }
     catch{}finally{looking=false}
   },6000)

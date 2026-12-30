@@ -16,11 +16,12 @@ const session = id => {
   return join(data,'sessions',id)
 }
 const route = url => { const u=new URL(url);return u.pathname+u.search+u.hash }
+const entryKey=source=>source.tracking==='site'?'[site]':route(source.url)
 const key = v => route(v.url)+'\0'+v.id.split('-').at(-1)
 const count = r => r.views.reduce((n,v)=>n+(v.changed?v.regions.length:0),0)
 const indexPath = source => {
   const {width,height,mobile,fullPage}=source.profile
-  const scope=[source.storageRoot||source.path,source.baseOrigin,route(source.url),width,height,mobile,fullPage]
+  const scope=[source.storageRoot||source.path,source.baseOrigin,entryKey(source),width,height,mobile,fullPage]
   return join(directory,createHash('sha256').update(JSON.stringify(scope)).digest('hex')+'.json')
 }
 async function exists(file) {
@@ -29,8 +30,8 @@ async function exists(file) {
 
 async function saveRecord(source,result,incremental=false) {
   const {out,title,views,checked,urls,issues,time,files,newViews,newPages}=result
-  const record={title,views,checked,urls,issues,time,files,newViews,newPages,incremental,
-    rebased:result.rebased,app:source.path,baseOrigin:source.baseOrigin,profile:source.profile,entry:route(source.url)}
+  const record={title,views,checked,urls,issues,time,files,newViews,newPages,incremental,missed:result.missed,
+    rebased:result.rebased,app:source.path,baseOrigin:source.baseOrigin,profile:source.profile,entry:entryKey(source)}
   await writeFile(join(out,'capture.json'),JSON.stringify(record),{mode:0o600,flag:'wx'})
 }
 
@@ -38,7 +39,7 @@ async function readRecord(source,id,incremental=false) {
   const out=incremental?join(session(id),'recent'):session(id)
   const r=JSON.parse(await readFile(join(out,'capture.json'),'utf8'))
   if((r.app && r.app!==source.path) || (r.baseOrigin && r.baseOrigin!==source.baseOrigin) ||
-     (r.entry && r.entry!==route(source.url)) ||
+     (r.entry && r.entry!==entryKey(source)) ||
      (r.profile && JSON.stringify(r.profile)!==JSON.stringify(source.profile)) ||
      !r.views?.length || !r.views.every(v=>/^(?:p[0-9a-f]{8}-)?(?:mobile|desktop)$/.test(v.id)))
     throw Error('截图与当前项目不匹配。')
@@ -181,7 +182,7 @@ async function raw(snapshot,v){
   return await exists(file+'-raw.png')?file+'-raw.png':file+'.png'
 }
 
-async function deltaView(head,view,prior,previous,out,profile){
+async function deltaView(head,view,prior,previous,out,profile,site){
   const {id,url,path,tag,elements}=view
   const dest=join(out,id),file=join(head.out,id)
   let diff
@@ -203,7 +204,7 @@ async function deltaView(head,view,prior,previous,out,profile){
       const width=buffer.readUInt32BE(16),height=buffer.readUInt32BE(20)
       diff={id,width,height,changed:0,total:width*height,regions:[],comparable:true}
     }else{
-      diff=engine.compare(id,buffer,{out,baseFile,profile})
+      diff=engine.compare(id,buffer,{out,baseFile,profile,site})
       if(!diff.comparable)throw Error('无法读取上一次截图，请检查本地记录。')
       // Padded full-page pairs are display copies. Only link originals when
       // their real heights match the display height.
@@ -233,7 +234,7 @@ export async function stageRound(source,book,head,signal,{rebase=false}={}){
   const views=[]
   for(const v of head.views){
     signal?.throwIfAborted()
-    views.push(await deltaView(head,v,prior,old.get(key(v)),out,source.profile))
+    views.push(await deltaView(head,v,prior,old.get(key(v)),out,source.profile,source.tracking==='site'))
   }
   const recent={...head,out,views}
   const n=count(recent)
@@ -250,7 +251,7 @@ export async function stageRound(source,book,head,signal,{rebase=false}={}){
     await rm(current)
     await share(before,current)
   }
-  const same=prior && sameBase && !n && !head.issues.length && !prior.issues.length &&
+  const same=prior && !head.missed?.length && !prior.missed?.length && sameBase && !n && !head.issues.length && !prior.issues.length &&
     !head.newViews?.length && head.urls.map(route).sort().join('\n')===prior.urls.map(route).sort().join('\n')
   if(same){
     await rm(head.out,{recursive:true,force:true})

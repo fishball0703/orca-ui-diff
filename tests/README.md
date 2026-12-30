@@ -21,7 +21,13 @@ From the repository root, run this in a shell with a writable `TMPDIR`. The subs
 )
 ```
 
-Expect 63 Node tests and two Orca worker tests. The printed directory is disposable once the commands finish. If the CLI is unavailable, omit the final command and report the worker tests as unverified.
+Check the Node test totals for failures and unexpected skips, then verify both Orca worker tests pass. The printed directory is disposable once the commands finish. If the CLI is unavailable, omit the final command and report the worker tests as unverified.
+
+## Optional Docker Desktop check
+
+On macOS with Docker Desktop and a local image containing Node.js, run `node tools/docker-smoke.mjs node:22-alpine` with your own local image tag. Use the same writable temporary directory as above. The test uses the default local Docker Desktop engine. It only starts its fixture with `--pull=never`, a random loopback port and a read-only mount of a temporary project. It replaces its own container once to exercise port reuse and removes the fixture on exit.
+
+The check covers verified discovery, a separate project's explicit confirmation, a single-route baseline, one known 80 × 40 change, an unchanged refresh, workspace restoration, a replacement container and three pages on one port with only one changed route. The host workspace callbacks are simulated. The Docker CLI, browser capture, image comparison and data store are real.
 
 ## Rebuild the viewer
 

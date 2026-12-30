@@ -12,6 +12,28 @@ async function fixture(t){
   return {root,dir,put:(k,text)=>writeFile(join(root,k),text)}
 }
 
+test('only a regular root index makes a static preview eligible',async t=>{
+  const {root,put}=await fixture(t)
+  const report='singapore-ontology-assessment-20261226.html'
+  await put(report,'<p>report</p>')
+  assert.equal(await previewPlan(root),null)
+  await put('summary.htm','<p>summary</p>')
+  await mkdir(join(root,'docs'))
+  await put('docs/index.html','<p>docs</p>')
+  await symlink(report,join(root,'index.html'))
+  assert.equal(await previewPlan(root),null)
+  await put('index.htm','<p>site</p>')
+  const plan=await previewPlan(root)
+  assert.equal(plan.entry,'index.htm')
+  const {url,close}=await startPreview(root,plan)
+  t.after(close)
+  for(const page of [url,new URL('/',url)])assert.equal(await (await fetch(page)).text(),'<p>site</p>')
+  await rm(join(root,'index.html'))
+  await put('index.html','<p>preferred</p>')
+  assert.equal((await previewPlan(root)).entry,'index.html')
+  await assert.rejects(startPreview(root,plan),/变更/)
+})
+
 test('static preview serves HTML, denies secrets, symlinks and cross-site reads and stops on abort',async t=>{
   const {root,dir,put}=await fixture(t)
   assert.equal(await previewPlan(root),null)

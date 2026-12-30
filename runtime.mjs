@@ -64,13 +64,13 @@ export async function runViewer(out,views,isDemo,watchChild,{panelOnly,restored,
   return startViewer(out,watchChild,{panelOnly,legacy,feed})
 }
 
-export async function capture(url,demo,base,signal,pages,profile) {
+export async function capture(url,demo,base,signal,pages,profile,extend) {
   const out=await mkdtemp(join(data,'sessions','shot-'))
   try {
     const engine=createRequire(import.meta.url)('./capture.cjs')
-    const timeout=AbortSignal.timeout(30000+(pages?.length||0)*12000)
+    const timeout=AbortSignal.timeout(30000+(extend?12:pages?.length||0)*12000)
     const stop=signal?AbortSignal.any([signal,timeout]):timeout
-    const info=await engine.capture({url,demo,out,base:base||null,pages,profile,
+    const info=await engine.capture({url,demo,out,base:base||null,pages,profile,extend,
       browsersPath:childEnv.PLAYWRIGHT_BROWSERS_PATH,tmpdir:childEnv.TMPDIR},stop)
     return {...info, out}
   } catch(e) {

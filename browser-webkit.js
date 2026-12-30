@@ -44,6 +44,43 @@ function snapshot(cfg){
   const settle=Date.now()+350
   wait(()=>Date.now()>=settle)
 
+  if(cfg.loadingScript){
+    const deadline=Date.now()+6000
+    let waited=false
+    for(;;){
+      let loading=null
+      w.evaluateJavaScriptCompletionHandler($('JSON.stringify('+cfg.loadingScript+')'),function(value,error){
+        loading=ObjC.unwrap(value)==='true'
+      })
+      wait(()=>loading!==null)
+      if(!loading)break
+      if(Date.now()>=deadline)throw Error(cfg.loadingError)
+      waited=true
+      const next=Date.now()+150
+      wait(()=>Date.now()>=next)
+    }
+    if(waited){
+      const ready=Date.now()+550
+      wait(()=>Date.now()>=ready)
+    }
+  }
+
+  const deadline=Date.now()+3200
+  function waitForImages(){
+    if(!cfg.images)return
+    for(;;){
+      let pending=null
+      w.evaluateJavaScriptCompletionHandler($('JSON.stringify('+cfg.images+')'),function(value){
+        pending=ObjC.unwrap(value)==='true'
+      })
+      wait(()=>pending!==null)
+      if(!pending)return
+      if(Date.now()>=deadline)throw Error(cfg.loadingError)
+      const next=Date.now()+50
+      wait(()=>Date.now()>=next)
+    }
+  }
+  waitForImages()
   let json=null
   const measure="(function(){ for(const a of document.getAnimations()){try{Number.isFinite(a.effect.getComputedTiming().endTime)?a.finish():a.cancel()}catch{}}const r=document.querySelector('main')?.getBoundingClientRect(); return JSON.stringify({title:document.title.slice(0,140),doc:Math.max(innerHeight,document.documentElement.scrollHeight,document.body?.scrollHeight||0),rect:r&&[r.x,r.y,r.width,r.height]})})()"
   w.evaluateJavaScriptCompletionHandler($(measure),function(value,error){
@@ -59,28 +96,43 @@ function snapshot(cfg){
   const s=$.WKSnapshotConfiguration.alloc.init
   s.rect=$.NSMakeRect(box[0],box[1],box[2],box[3])
   s.snapshotWidth=$(box[2]/Number($.NSScreen.mainScreen.backingScaleFactor||1))
-  let done=false
-  w.takeSnapshotWithConfigurationCompletionHandler(s,function(img,error){
-    try{
-      if(ObjC.unwrap(error))throw Error('WebKit 截图失败')
-      const width=box[2], height=box[3]
-      let bmp=$.NSBitmapImageRep.imageRepWithData(img.TIFFRepresentation)
-      if(bmp.pixelsWide!==width||bmp.pixelsHigh!==height){
-        const scaled=$.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel($(),width,height,8,4,true,false,$.NSDeviceRGBColorSpace,0,0)
-        const gc=$.NSGraphicsContext.graphicsContextWithBitmapImageRep(scaled)
-        $.NSGraphicsContext.saveGraphicsState
-        $.NSGraphicsContext.setCurrentContext(gc)
-        img.drawInRectFromRectOperationFraction($.NSMakeRect(0,0,width,height),$.NSMakeRect(0,0,img.size.width,img.size.height),$.NSCompositingOperationCopy,1)
-        $.NSGraphicsContext.restoreGraphicsState
-        bmp=scaled
-      }
-      const png=bmp.representationUsingTypeProperties($.NSBitmapImageFileTypePNG,$({}))
-      if(!png.writeToFileAtomically($(cfg.output),true))throw Error('写入截图失败')
-    }catch(e){ failed=String(e) }
-    done=true
-  })
-  wait(()=>done)
-  if(failed)throw Error(failed)
+  function frame(){
+    let done=false,png
+    w.takeSnapshotWithConfigurationCompletionHandler(s,function(img,error){
+      try{
+        if(ObjC.unwrap(error))throw Error('WebKit 截图失败')
+        const width=box[2], height=box[3]
+        let bmp=$.NSBitmapImageRep.imageRepWithData(img.TIFFRepresentation)
+        if(bmp.pixelsWide!==width||bmp.pixelsHigh!==height){
+          const scaled=$.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel($(),width,height,8,4,true,false,$.NSDeviceRGBColorSpace,0,0)
+          const gc=$.NSGraphicsContext.graphicsContextWithBitmapImageRep(scaled)
+          $.NSGraphicsContext.saveGraphicsState
+          $.NSGraphicsContext.setCurrentContext(gc)
+          img.drawInRectFromRectOperationFraction($.NSMakeRect(0,0,width,height),$.NSMakeRect(0,0,img.size.width,img.size.height),$.NSCompositingOperationCopy,1)
+          $.NSGraphicsContext.restoreGraphicsState
+          bmp=scaled
+        }
+        png=bmp.representationUsingTypeProperties($.NSBitmapImageFileTypePNG,$({}))
+      }catch(e){ failed=String(e) }
+      done=true
+    })
+    wait(()=>done)
+    if(failed)throw Error(failed)
+    return png
+  }
+  let png=frame()
+  if(cfg.loadingScript){
+    for(let i=0;i<3;i++){
+      const next=Date.now()+140
+      wait(()=>Date.now()>=next)
+      waitForImages()
+      const prior=png
+      png=frame()
+      if(png.isEqualToData(prior))break
+      if(i===2)throw Error(cfg.loadingError)
+    }
+  }
+  if(!png.writeToFileAtomically($(cfg.output),true))throw Error('写入截图失败')
   let labels=null
   w.evaluateJavaScriptCompletionHandler($('JSON.stringify('+cfg.labelScript+')'),function(value,error){
     try { labels=JSON.parse(ObjC.unwrap(value)) || [] } catch(e) { labels=[] }

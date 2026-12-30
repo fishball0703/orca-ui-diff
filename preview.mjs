@@ -75,8 +75,8 @@ export async function previewPlan(root) {
           fingerprint,runner,bin,args}
       }
     }
-    const entry=['index.html','index.htm'].find(n=>files.has(n)) ||
-      [...files].filter(n=>!hidden.test(n) && /^[\p{L}\p{N}][\p{L}\p{N} _.\-]*\.html?$/iu.test(n)).sort()[0]
+    // A standalone report or export is not evidence of a site entry point.
+    const entry=['index.html','index.htm'].find(n=>files.has(n))
     if(entry)return {kind:'static',command:'本地静态预览',description:entry,entry,fingerprint:digest([cwd,'static',entry])}
   } catch {}
   return null
@@ -95,7 +95,7 @@ async function serveStatic(root, plan, {signal,onExit}) {
       const path=decodeURIComponent(req.url.split('?')[0])
       if(!path.startsWith('/') || /[\\:\x00-\x1f]/.test(path))return fail(404)
       const parts=path.slice(1).split('/')
-      if(parts[parts.length-1]==='')parts[parts.length-1]='index.html'
+      if(parts[parts.length-1]==='')parts[parts.length-1]=path==='/'?plan.entry:'index.html'
       if(parts.length>24 || parts.some(p=>!p || hidden.test(p)))return fail(404)
       const ext=parts.at(-1).split('.').at(-1).toLowerCase()
       if(!Object.hasOwn(mime,ext) || !parts.at(-1).includes('.'))return fail(404)

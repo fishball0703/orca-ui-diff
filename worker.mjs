@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { join,basename } from 'node:path'
 import {saveProfile,loadProfile,normalizeProfile} from './profile.mjs'
 import { example } from './example.mjs'
@@ -7,10 +8,10 @@ import { observe,gitChanges } from './observe.mjs'
 import { prepare,runViewer,trim } from './runtime.mjs'
 
 import { openBook, selectRound, stageRound, menuRows, feedSources } from './rounds.mjs'
-import {ownerFor} from './discover.mjs'
-import {focused,history,sitesFor,select,choices,options,matchRecord,manualSite,validListener,origin,ownedBy} from './workspace.mjs'
+import {ownerFor,suggestURL,portTabs} from './discover.mjs'
+import {focused,history,sitesFor,select,choices,options,matchRecord,manualSite,validListener,origin,port,portPage,ownedBy,siteOwner,bindingRoot} from './workspace.mjs'
 import { compareProject, resetBase } from './live.mjs'
-import { localURL, remember, replacement } from './connection.mjs'
+import { connectionInput, remember, replacement } from './connection.mjs'
 import { previewPlan, startPreview } from './preview.mjs'
 
 let dispose=()=>{}
@@ -19,10 +20,14 @@ export function deactivate(){dispose()}
 const fresh=()=>({idle:true,demo:false,busy:false,paused:false,ready:false,reason:'',error:'',
   files:[],views:[],url:'',title:'UI Diff',workspace:'',choices:[],sessionId:'',review:'',issues:[],urls:[],newViews:[],newPages:[]})
 const offlineError=()=>Object.assign(Error('预览已断开。'),{offline:true})
+// Pin the service independently from route discovery. A manually selected
+// in-project dev server can still have several pages, just not a new port.
+const pinned=source=>source?.mode==='manual' || source?.mode==='bound' || !!source?.owner?.docker
 
 export default function activate(orca){
   let model={...fresh(),version:0,scopeId:0}
   let stop=null,target=null,snapshot=null,seq=0,active=null,pending=new Set(),requested=false,loop=null
+  let confirmation=null
   let contextId,selecting=false,loading=null,checking=null,launching=null,closed=false,subscription
   const launched=new Map()
   // A review can still be flushing a note as focus moves to another workspace.
@@ -46,6 +51,7 @@ export default function activate(orca){
   }
   function reset(ctx){
     ++seq
+    confirmation=null
     contextId=ctx?.workspaceId??null
     launching?.abort();launching=null
     active?.abort();active=null
@@ -112,12 +118,13 @@ export default function activate(orca){
     }
     if(id!==seq)return
     if(review)reviews.set(version,{url:review,version,out:result.out})
-    snapshot=result
+    // The latest review may predate newly discovered, unchanged pages.
+    snapshot=source.tracking==='site' && mode==='recent'?source.book.head:result
     while(processes.size>3){
       const victim=[...processes.values()].find(i=>i.out!==displayed && i.out!==result.out) || processes.values().next().value
       victim.handle.kill()
     }
-    const views=result.views.map(({labels,elements,contexts,...v})=>({...v,count:v.regions.length,regions:v.regions.slice(0,48)}))
+    const views=snapshot.views.map(({labels,elements,contexts,...v})=>({...v,count:v.regions.length,regions:v.regions.slice(0,48)}))
     const rounds=source.book?await menuRows(source.book):[]
     if(id!==seq)return
     const scope=roundId || basename(result.out)
@@ -126,8 +133,8 @@ export default function activate(orca){
       url:source.demo?'':source.url,ready:true,busy:false,version,title:source.demo?'Folio 套餐页':result.title||source.name,
       views,profile:source.profile,newViews:result.newViews||[],files,git,review,detailError,time:result.time??null,
       error:switching?model.error:'',hasBase:views.some(v=>v.comparable),
-      urls:result.urls||[],checked:result.checked||[],newPages:result.newPages||[],
-      issues:switching?model.issues:result.issues||[]})
+      urls:snapshot.urls||[],checked:snapshot.checked||[],newPages:snapshot.newPages||[],
+      issues:switching?model.issues:[...(snapshot.issues||[]),...(snapshot.missed||[])]})
     if(candidate || source.demo)trim([result.out,...[...processes.values()].flatMap(p=>p.roots)]).catch(()=>{})
   }
 
@@ -171,7 +178,7 @@ export default function activate(orca){
   const seedPages=(url,sites)=>[...new Set([url,...sites.map(s=>s.url).filter(u=>origin(u)===origin(url))])]
   function retarget(source,site,sites){
     source.url=replacement(source.url,[site.url])
-    source.owner={root:site.root,pid:site.pid}
+    source.owner=siteOwner(site)
     source.seeds=seedPages(source.url,sites)
     source.dirty=null
     source.disconnected=false
@@ -179,11 +186,11 @@ export default function activate(orca){
   }
   async function online(source){
     if(await validListener(source))return true
-    if(source!==target || source.demo || source.owned?.kind==='static')return false
+    if(source!==target || source.demo || pinned(source) || source.owned?.kind==='static')return false
     const sites=await sitesFor(source.workspace,launched)
     if(source!==target)return false
     const next=sites.find(s=>matchRecord(s,sites,[{...source,app:source.path}]))
-    if(!next || (source.mode==='manual' && source.owner?.root!==source.path))return false
+    if(!next)return false
     retarget(source,next,sites)
     return validListener(source)
   }
@@ -198,7 +205,7 @@ export default function activate(orca){
   }
   async function offline(source,note=''){
     if(source!==target)return
-    const plan=await planFor(source.workspace)
+    const plan=pinned(source)?null:await planFor(source.workspace)
     if(source!==target)return
     source.disconnected=true
     emit({busy:false,offline:true,plan,managed:false,error:note||'预览已断开，等待重新连接。'})
@@ -218,6 +225,11 @@ export default function activate(orca){
           await verify(source)
           if(id!==seq)return
         }
+        if(source.tracking==='site'){
+          const tabs=await portTabs(source.workspace,source.url)
+          if(id!==seq)return
+          source.seeds=[...new Set([source.url,...tabs])]
+        }
         const result=await compareProject(source,files,ctrl.signal)
         if(id!==seq)return
         if(source.edit){
@@ -233,7 +245,7 @@ export default function activate(orca){
           continue
         }
         if(rebase){
-          if(result.issues.some(i=>!i.repairable))throw Error('部分页面截图失败，基准未更新。')
+          if(result.missed?.length||result.issues.some(i=>!i.repairable))throw Error('部分页面截图失败，基准未更新。')
           await resetBase(source,result,ctrl.signal)
           if(id!==seq)return
         }
@@ -278,7 +290,7 @@ export default function activate(orca){
     }
     return loop
   }
-  const referencePage=source=>source.baseOrigin+new URL(source.url).pathname+new URL(source.url).hash
+  const referencePage=source=>source.baseOrigin+(source.tracking==='site'?'/':new URL(source.url).pathname+new URL(source.url).hash)
   async function start(id,source){
     await prepare()
     if(id!==seq)return model
@@ -288,29 +300,36 @@ export default function activate(orca){
     if(id!==seq){source.close?.();return model}
     target=source
     if(!source.demo)source.verify=()=>verify(source)
-    emit({idle:false,managed:!!source.owned,offline:false,plan:null,profile:source.profile,choices:[],demo:!!source.demo,ready:false,
+    emit({idle:false,managed:!!source.owned,offline:false,plan:null,profile:source.profile,tracking:source.tracking||'',singlePage:!!source.singlePage,choices:[],demo:!!source.demo,ready:false,
       paused:!!source.paused,error:'',title:source.demo?'Folio 套餐页':source.name,url:source.demo?'':source.url,workspace:source.name||'',busy:true})
     const restored=await restore(id,source)
     if(id!==seq)return model
     watch()
     if(source.disconnected)await offline(source)
-    else if(!restored || !model.paused)void enqueue([],source.demo?'示例对比':'检查页面')
+    else if(!restored || !model.paused || source.refreshBinding)void enqueue([],source.demo?'示例对比':'检查页面')
     return model
   }
   const planFor=async w=>{
     const p=w && await previewPlan(w.path).catch(()=>null)
     return p?{kind:p.kind,command:p.command,description:p.description||'',fingerprint:p.fingerprint,workspace:w.id}:null
   }
-  function connect(id,w,site,sites,saved,{manual=false,owned}={}){
-    const prior=matchRecord(site,sites,saved)
+  function connect(id,w,site,sites,saved,{manual=false,owned,tracking,refreshBinding=false}={}){
+    const owner=siteOwner(site)
+    const prior=matchRecord(site,sites,manual?saved.filter(r=>port(r.url)===port(site.url)):saved)
+    tracking??=prior?.tracking||''
+    const bound=!!owner.docker || !!site.external || prior?.mode==='bound'
+    const singlePage=tracking?tracking==='page':bound
     const url=manual || (site.active && prior?.mode!=='manual')?site.url:replacement(prior?.url,[site.url])
     const current=launched.get(w.path)
     if(!owned && current && ownedBy(current.owner,site))owned=current.owned
-    const source={...w,workspace:w,workspacePath:w.path,path:site.root,owner:site.owner||{root:site.root,pid:site.pid},
-      url,seeds:seedPages(url,sites),storageRoot:prior?.storageRoot,baseOrigin:prior?.baseOrigin||origin(url),
+    const mode=site.static?'static':site.external||prior?.mode==='bound'?'bound':
+      manual||prior?.mode==='manual'?'manual':owned?.kind||'detected'
+    const source={...w,workspace:w,workspacePath:w.path,path:site.root,owner,singlePage,tracking,refreshBinding,
+      url,seeds:singlePage?[url]:seedPages(url,sites),
+      storageRoot:bound?bindingRoot(w.path,site.root,owner):prior?.storageRoot,baseOrigin:prior?.baseOrigin||origin(url),
       split:!!prior?.split || options(sites).filter(s=>s.root===site.root).length>1,
-      mode:owned?.kind||(manual||prior?.mode==='manual'?'manual':'detected'),owned,paused:prior?.paused??true,
-      last:prior && replacement(prior.url,[url])===url?prior.last:null}
+      mode,owned,paused:prior?.paused??true,explicitPage:site.static && (manual||prior?.explicitPage),
+      last:prior && (prior.tracking||"")===tracking && replacement(prior.url,[url])===url?prior.last:null}
     if(owned?.kind==='static')source.close=()=>{source.closed=true;owned.close()}
     return start(id,source)
   }
@@ -340,10 +359,10 @@ export default function activate(orca){
         const owner=plan.kind==='static'?{pid:String(process.pid),root:w.path}:await ownerFor(service.url)
         if(!owner)throw offlineError()
         if(id!==seq){owned.close();return}
-        const site={url:service.url,root:w.path,pid:owner.pid,owner}
+        const site={url:service.url,root:w.path,pid:owner.pid,owner,static:plan.kind==='static'}
         if(plan.kind==='script')launched.set(w.path,{path:w.path,url:service.url,owned,owner})
         launching=null
-        if(target && !target.demo && target.path===w.path){
+        if(target && !target.demo && !target.singlePage && target.path===w.path && target.mode===plan.kind){
           target.close?.()
           Object.assign(target,{owned,close:plan.kind==='static'?owned.close:null,mode:plan.kind})
           retarget(target,site,[site])
@@ -364,24 +383,34 @@ export default function activate(orca){
     const [sites,saved,plan]=w?await Promise.all([sitesFor(w,launched),history(w),planFor(w)]):[[],[],null]
     if(id!==seq)return model
     const prior=saved[0]
+    // An explicit binding is not a candidate for port migration.
+    // Keep its last valid frames offline until the same owner returns or
+    // the user confirms the new one, even if another project tab is active.
+    if(pinned(prior)){
+      const owner=await ownerFor(prior.url)
+      if(id!==seq)return model
+      if(ownedBy(prior.owner,owner)){
+        const site={url:prior.url,root:prior.app,pid:owner.pid,owner,external:prior.mode==='bound'}
+        return connect(id,w,site,[site,...sites],saved,{manual:true})
+      }
+      return start(id,{...w,...prior,workspace:w,path:prior.app,workspacePath:w.path,
+        singlePage:prior.tracking?prior.tracking==='page':prior.mode==='bound'||!!prior.owner?.docker,disconnected:true,seeds:[prior.url]})
+    }
     const picked=select(sites,saved)
     if(picked)return connect(id,w,picked,sites,saved)
-    if(!sites.length && prior?.mode==='manual' && ownedBy(prior.owner,await ownerFor(prior.url))){
-      if(id!==seq)return model
-      const site={url:prior.url,root:prior.app,pid:prior.owner.pid,owner:prior.owner}
-      return connect(id,w,site,[site],saved,{manual:true})
-    }
     if(id!==seq)return model
-    if(!sites.length && plan?.kind==='static' && (!prior||prior.mode==='static') && !model.error)
+    const suggestion=w && !sites.length && !prior ? await suggestURL(w) : ''
+    if(id!==seq)return model
+    if(!suggestion && !sites.length && plan?.kind==='static' && (!prior||prior.mode==='static') && !model.error)
       return launch(id,w,plan,true)
-    if(!sites.length && prior){
+    if(!sites.length && prior && prior.mode!=='static'){
       return start(id,{...w,...prior,workspace:w,path:prior.app,workspacePath:w.path,disconnected:true,seeds:[prior.url]})
     }
     const list=w?choices(w,sites):[]
-    const effectivePlan=list.length?null:plan
-    if(model.busy || !model.idle || model.workspace!==(w?.name||'') || model.plan?.fingerprint!==effectivePlan?.fingerprint ||
+    const effectivePlan=list.length||suggestion?null:plan
+    if(model.busy || !model.idle || model.suggestion!==suggestion || model.workspace!==(w?.name||'') || model.plan?.fingerprint!==effectivePlan?.fingerprint ||
       JSON.stringify(model.choices)!==JSON.stringify(list) || model.error){
-      emit({idle:true,ready:false,busy:false,workspace:w?.name||'',plan:effectivePlan,choices:list,error:''})
+      emit({idle:true,ready:false,busy:false,workspace:w?.name||'',suggestion,plan:effectivePlan,choices:list,error:''})
     }
     return model
   }
@@ -431,18 +460,20 @@ export default function activate(orca){
   })
   orca.panels.handle('view',()=>align(true))
   orca.panels.handle('project',async()=>{
+    const id=seq
     const ctx=await currentContext()
     const w=await focused(orca,ctx)
-    if(!w)return null
+    if(!w || id!==seq)return null
     const same=target?.workspacePath===w.path
     const urls=(await sitesFor(w,launched)).map(s=>s.url)
     if(same && !model.offline && !urls.includes(target.url) && await validListener(target))urls.unshift(target.url)
-    return {name:w.name,path:w.path,urls,same}
+    return id===seq?{name:w.name,path:w.path,urls,same}:null
   })
-  orca.panels.handle('change',async({action,value,scopeId})=>{
+  orca.panels.handle('change',async({action,value,scopeId,token})=>{
     try{
       if(scopeId!=null && scopeId!==seq)return model
-      const manual=action==='connect'?localURL(value):null
+      const retry=(action==='reconnect' || action==='refresh') && pinned(target) && model.offline
+      const input=action==='connect'?connectionInput(value):retry?{url:target.url}:null
       const id=seq
       const ctx=await currentContext()
       if(id!==seq)return model
@@ -453,7 +484,7 @@ export default function activate(orca){
         return follow(ctx,true)
       }
       if(action==='demo')return await start(reset(ctx),{demo:true})
-      if(action==='reconnect')return await health()
+      if(action==='reconnect' && !input)return await health()
       if(action==='auto')return follow(ctx,true)
       if(action==='launch'){
         if(model.busy)return model
@@ -468,21 +499,49 @@ export default function activate(orca){
         }
         return await launch(id,w,value)
       }
-      if(manual){
+      if(input){
         const w=await focused(orca,ctx)
         if(!w)throw Error('找不到当前本机工作区。请在本机项目的标签页中重试。')
         if(id!==seq)return model
-        if(target?.workspacePath===w.path && target.url===manual && await validListener(target)){
+        const [sites,saved]=await Promise.all([sitesFor(w,launched),history(w)])
+        if(id!==seq)return model
+        const tracking=token?confirmation?.tracking:retry?target.tracking:input.bare?'site':'page'
+        let manual=input.bare?await portPage(w,input.url,sites):input.url
+        if(id!==seq)return model
+        // Our own static server verifies its Host header and gets a new port
+        // on each launch. Reuse its handle and remember only the chosen path.
+        const localStatic=target?.owned?.kind==='static' && target.workspacePath===w.path &&
+          port(target.url)===port(manual) && new URL(manual).hostname!=='[::1]'
+        if(localStatic)manual=replacement(manual,[target.url])
+        if(!token && target?.workspacePath===w.path && target.url===manual && target.tracking===tracking && await validListener(target)){
+          if(id!==seq)return model
+          if(!pinned(target) && target.mode!=='static'){
+            target.mode='manual'
+            if(model.ready)await persist()
+          }
           if(id===seq)void enqueue([],'手动刷新')
           return model
         }
-        const [sites,saved]=await Promise.all([sitesFor(w,launched),history(w)])
-        const known=sites.find(s=>origin(s.url)===origin(manual))
+        const known=localStatic?{root:w.path,pid:String(process.pid),static:true}:sites.find(s=>origin(s.url)===origin(manual))
         const site=known?{...known,url:manual}:await manualSite(w,manual)
         if(id!==seq)return model
+        const owner=siteOwner(site)
+        const prior=saved.find(r=>pinned(r) && port(r.url)===port(manual))
+        const changed=!!prior && !ownedBy(prior.owner,owner)
+        const approved=confirmation && confirmation.token===token && confirmation.url===manual &&
+          confirmation.scope===seq && confirmation.workspace===w.path && ownedBy(confirmation.owner,owner)
+        if(token && !approved)throw Error('预览已变更，请重新连接。')
+        if(!approved && (changed || site.external && !(prior?.url===manual && (tracking!=='site'||prior.tracking==='site') && ownedBy(prior.owner,owner)))){
+          confirmation={tracking,token:randomUUID(),url:manual,scope:seq,workspace:w.path,owner}
+          return {confirm:{tracking:tracking||'',token:confirmation.token,workspace:w.name,url:manual,service:owner.docker?.service??null,changed}}
+        }
+        const current=await currentContext()
+        if(id!==seq || current?.workspaceId!==w.workspaceId)return model
+        const owned=localStatic?target.owned:null
+        if(owned)target.close=null
         const next=reset(ctx)
         emit({busy:true,idle:false})
-        return await connect(next,w,site,sites,saved,{manual:true})
+        return await connect(next,w,site,sites,saved,{manual:true,tracking,refreshBinding:changed||tracking!==prior?.tracking,owned})
       }
       if(!target)return follow(ctx,true)
       if(selecting && action!=='refresh')return model

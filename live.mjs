@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { access, copyFile, mkdir, rename, rm, readFile, writeFile } from 'node:fs/promises'
 import { capture, data } from './runtime.mjs'
 import names from './labels.cjs'
-import { planRoutes } from './routes.mjs'
+import engine from './capture.cjs'
+import { planRoutes, limit, navigationURL, homeRoute } from './routes.mjs'
 import { legacyReference, loadProfile, normalizeProfile } from './profile.mjs'
 
 const hash = text => createHash('sha256').update(text).digest('hex')
@@ -79,7 +80,7 @@ export async function resetBase(source,result,signal){
   for(const view of selected){
     const bytes=await original(result.out,view.id)
     const previous=prior.views.find(v=>deviceOf(v)===deviceOf(view) && referenceURL(source,v.url)===referenceURL(source,view.url))
-    if(!view.repairable && (previous ? !bytes.equals(await original(prior.out,previous.id)) : view.changed))
+    if(!view.repairable && (previous ? !engine.sameFrame(bytes,await original(prior.out,previous.id),source.tracking==='site') : view.changed))
       throw Error('页面已变化，请先刷新再更新基准。')
     frames.push([view,bytes])
   }
@@ -105,18 +106,50 @@ export async function resetBase(source,result,signal){
 export async function compareProject(source,files,signal) {
   source.profile=source.profile===undefined && !source.demo
     ? await loadProfile(source.path,source.url) : normalizeProfile(source.profile)
-  const {urls,affected}=await planRoutes(source.path,source.seeds,files)
-  const pages=[]
-  for(const url of urls) {
+  const site=source.tracking==='site'
+  const singlePage=source.singlePage===true
+  // External services and Docker mounts need not correspond to the checkout.
+  const remoteRoot=source.mode==='bound'||!!source.owner?.docker
+  const seeds=site?[await homeRoute(source.url,signal),...source.seeds.slice(1)]:source.seeds
+  const plan=singlePage?{urls:[source.url]}:site&&remoteRoot?{urls:seeds}:await planRoutes(source.path,seeds,files)
+  const {affected}=plan
+  const urls=[],pages=[]
+  async function queue(url){
+    if(urls.length>=limit||urls.includes(url))return
+    signal.throwIfAborted()
+    urls.push(url)
     const bases={desktop:await reference(source,url,'desktop')}
     if(source.profile.mobile)bases.mobile=await reference(source,url,'mobile')
-    // Recheck outstanding changes and initialize any newly enabled viewport.
-    if (Object.values(bases).every(Boolean) && affected && !affected.includes(url) && !source.dirty?.has(url)) continue
-    pages.push({url,tag:tagFor(url,source.url),bases})
+    if(Object.values(bases).every(Boolean)&&affected&&!affected.includes(url)&&!source.dirty?.has(url)&&!site)return
+    pages.push({url,tag:tagFor(url,site?'':source.url),bases,singlePage:site||singlePage})
+  }
+  // Keep checking sibling pages for shared layout changes. Render affected
+  // routes first after the entry, so their changes appear first in the list.
+  if(site&&affected)plan.urls.sort((a,b)=>Number(b===seeds[0])-Number(a===seeds[0])||
+    Number(affected.includes(b))-Number(affected.includes(a)))
+  for(const url of plan.urls){
+    if(site&&!navigationURL(source.url,url))continue
+    await queue(url)
+  }
+  if(site&&!pages.length)throw Error('未找到可预览的页面，请输入具体路径。')
+  async function extend(links){
+    if(!Array.isArray(links))return
+    for(const path of links.slice(0,48)){
+      const url=navigationURL(source.url,path)
+      if(url)await queue(url)
+    }
   }
   signal.throwIfAborted()
-  const result=await capture(source.url,false,null,signal,pages,source.profile)
+  const result=await capture(source.url,false,null,signal,pages,source.profile,site?extend:null)
   signal.throwIfAborted()
+  if(site){
+    // One bad candidate must not discard successful sibling captures.
+    const previous=source.book?.head
+    const known=new Set([...(previous?.views||[]),...(previous?.missed||[])].map(v=>v.path))
+    result.missed=result.issues.filter(i=>known.has(i.path))
+    result.issues=[]
+    urls.splice(0,urls.length,...result.checked)
+  }
   result.views.sort((a,b)=>Number(deviceOf(a)==='mobile')-Number(deviceOf(b)==='mobile'))
   // A service can exit while the browser is rendering. Verify the same
   // listener still owns the preview before saving even a first baseline.

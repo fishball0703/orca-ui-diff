@@ -44,7 +44,7 @@ for(const [from,to] of [
   ['    view = "flip";','    rememberModes("flip");\n    view = "flip";'],
   ['const preference = prefs[', 'if (preferredMode) return preferredMode;\n  if (current()?.regions?.length && current().device==="desktop" && !prefs[mobile.matches ? "mobileView" : "desktopView"]) return "split";\n  const preference = prefs[']
 ]) compare=splice(compare,from,to)
-let queue=(await local('capture-time.js'))+'\n'+await read('queue.js')
+let queue=(await local('region-titles.js'))+'\n'+(await local('capture-time.js'))+'\n'+await read('queue.js')
 for(const [from,to] of [
   ['data-row="${id}"', 'data-row="${id}" data-fresh="${r.fresh === true}"'],
   ['html(id + " " + r.title', 'html((r.fresh ? "最新变更，" : "") + id + " " + r.title'],
@@ -70,6 +70,7 @@ actions=splice(actions,upstreamReport[0],()=>report.trimEnd())
 actions=splice(actions,'.disabled = !rows.length;', '.disabled = !decided.length;')
 actions=splice(actions,'function summary(filter = "") {\n  const selected = filter === summaryFilter', 'function summary(filter = "", refresh = false) {\n  const selected = !refresh && filter === summaryFilter')
 actions=splice(actions,'version: 1,','version: 2,')
+actions=splice(actions,'      title: r.title,','      title: r.originalTitle ?? r.title,')
 actions=splice(actions,'      id: r.id,','      id: r.id,\n      identity: DATA.bindings[r.id],')
 const checkImport=await local('import.js')
 actions=splice(actions,'function loadFile(file) {',()=>checkImport+'\nfunction loadFile(file) {')
@@ -99,6 +100,10 @@ replace(/(document|window|drawerSize|mobile|systemTheme)\.addEventListener\(/g,'
 replace(/^  addEventListener\(/gm,'  listen(window, ')
 replace('new ResizeObserver(placeImages).observe(here);',
   'const observer = new ResizeObserver(placeImages);\n  observer.observe(here);\n  signal.addEventListener("abort", () => observer.disconnect(), {once:true});')
+replace('$("topic").textContent = topics.get(r.topic);',
+  '$("topic").textContent = topics.get(r.topic); onPageChange?.(DATA.details?.[r.id]?.path);')
+replace('$("topic").textContent = "UI review";',
+  '$("topic").textContent = "UI review"; onPageChange?.(null);')
 replace(/const hosted = .*;/,'const hosted = true;')
 // Only the Orca panel has project settings. Reuse the review's keyboard guards.
 replace('["Show shortcuts", "?"],',
@@ -159,7 +164,7 @@ const bundle = [
   '// Generated from stablyai/jstack ui-diff by packaging/sync-viewer.mjs.',
   '// The icon notices are embedded in the original Help dialog and included in NOTICE.',
   '"use strict";',
-  'window.mountReview = async function({root,DATA,IMAGES,signal,scope,fetch,saveFile,hostTheme,loadImage,openSettings}) {',
+  'window.mountReview = async function({root,DATA,IMAGES,signal,scope,fetch,saveFile,hostTheme,loadImage,openSettings,onPageChange}) {',
   'const listen = (node,type,handler,options)=>node.addEventListener(type,handler,{...options,signal});',
   'root.innerHTML = '+JSON.stringify(template)+';',
   'const ICON = '+JSON.stringify(icons)+';',

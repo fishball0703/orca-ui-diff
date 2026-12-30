@@ -2187,42 +2187,43 @@ details pre {
   #change-focus { gap:3px }
 }
 
-/* A pale celadon selection keeps the same dark ink in both themes. */
+/* Selection follows the active row across capture rounds. Freshness only
+   changes the pending marker, leaving decision icons and hover intact. */
 #queue {
-  --fresh: #eff6f1;
-  --fresh-hover: #e5f1e9;
-  --fresh-selected: #d5ecde;
-  --fresh-ink: #173e2d;
-  --fresh-sub: #38664f;
+  --queue-selected: #d5ecde;
+  --queue-dot-edge: inset 0 0 0 1px #498464;
 }
 :root.dark #queue {
-  --fresh: #202f28;
-  --fresh-hover: #2d4337;
-  --fresh-selected: #cde9d5;
-  --fresh-ink: #ddf6e6;
-  --fresh-sub: #aed7be;
+  --queue-selected: #cde9d5;
+  --queue-dot-edge: none;
 }
-#queue .entry[data-fresh="true"] {
-  background: var(--fresh);
-  color: var(--fresh-ink);
-}
-#queue .entry[data-fresh="true"]:hover {
-  background: var(--fresh-hover);
-}
-#queue .entry[data-fresh="true"][aria-current="true"] {
-  background: var(--fresh-selected);
+#queue .entry[aria-current="true"] {
+  background: var(--queue-selected);
   color: #183b2a;
-  --fresh-sub: #3c644e;
   --green: #19633d;
   --red: #982f40;
   --gold: #7a500e;
 }
-#queue .entry[data-fresh="true"] .subline,
-#queue .entry[data-fresh="true"].open .state svg {
-  color: var(--fresh-sub);
+#queue .entry[aria-current="true"] .subline,
+#queue .entry[aria-current="true"].open .state svg {
+  color: #3c644e;
 }
-#queue .entry[data-fresh="true"]:focus-visible {
-  outline-color: var(--fresh-sub);
+#queue .entry[aria-current="true"]:focus-visible {
+  outline-color: #3c644e;
+}
+#queue .entry.open[aria-current="false"] .state svg {
+  display: none;
+}
+#queue .entry.open[aria-current="false"] .state::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sub);
+}
+#queue .entry.open[aria-current="false"][data-fresh="true"] .state::before {
+  background: var(--queue-selected);
+  box-shadow: var(--queue-dot-edge);
 }
 #queue .entry[data-fresh="true"] + .entry {
   margin-top: 2px;

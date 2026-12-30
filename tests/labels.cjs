@@ -146,3 +146,16 @@ for(const engine of ['auto','webkit'])test(engine+' refuses a visible dev error 
   for(const issue of result.issues)assert.match(issue.error,/开发错误/)
   assert.deepEqual(result.checked,[url+'/hidden',url+'/blank'])
 })
+
+test('graphic hints identify the changed part and preserve matched controls and copy context',()=>{
+  const image=['状态插图',100,100,300,180,{source:'graphic'}]
+  const button=['保存',115,120,40,20,{tag:'button',source:'text'}]
+  const regions=[{x:100,y:100,w:300,h:180},{x:115,y:120,w:40,h:20},
+    {x:220,y:107,w:10,h:10},{x:270,y:109,w:10,h:10},{x:250,y:186,w:5,h:4}]
+  assert.deepEqual(titles(regions,[image,button]),['状态插图 · 整体','保存','状态插图 · 上方 1','状态插图 · 上方 2','状态插图 · 中央'])
+  assert.deepEqual(titles(regions,[],[image,button]),titles(regions,[image,button]))
+  assert.deepEqual(contexts(regions,[image,button],[]),[null,{element:'button「保存」'},null,null,null])
+  assert.deepEqual(elements([['private',0,0,100,100,{source:'graphic'}]]),[])
+  const heading=['筛选',10,10,100,20,{tag:'h2',source:'text'}]
+  assert.deepEqual(titles([{x:30,y:45,w:40,h:20},{x:30,y:450,w:40,h:20}],[heading]),['筛选下方',''])
+})

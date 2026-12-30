@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "visual-changes",
   "name": "UI Diff",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "See what changed in your UI.",
   "engines": {
     "orca": ">=1.4.291"

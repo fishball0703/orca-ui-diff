@@ -13,6 +13,11 @@
     <svg id="empty-mark" aria-hidden="true" hidden width="38" height="38" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="3" y="6" width="26" height="20" rx="3"/><path d="M16 3v26M7 12h5M7 16h3M20 12h5M20 16h5M20 20h3"/></svg>
     <h2 id="wait-title">正在载入 UI Diff…</h2>
     <p id="wait-text" class="subtle"></p>
+    <form id="entry" hidden>
+      <input id="entry-url" type="text" inputmode="url" enterkeyhint="go" required autocomplete="off" autocapitalize="none" spellcheck="false"
+        aria-label="前端端口或地址" aria-describedby="wait-text" placeholder="输入端口或地址">
+      <button type="submit" class="action primary">连接</button>
+    </form>
     <div id="preview-choices" role="group" aria-labelledby="wait-title" hidden></div>
     <button id="start-preview" class="action primary" hidden>启动预览</button>
     <div class="row" id="wait-buttons" hidden>
@@ -34,6 +39,31 @@
       <span>刷新</span>
     </button>
   </template>
+  <template id="switch-control">
+    <button id="switch-trigger" type="button" lang="zh-CN" aria-haspopup="dialog" aria-expanded="false" aria-controls="switcher">
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+    </button>
+  </template>
+  <section id="switcher" role="dialog" aria-label="切换前端" lang="zh-CN" hidden>
+    <div id="switch-list"></div>
+    <form id="switch-form">
+      <input id="switch-url" type="text" inputmode="url" enterkeyhint="go" required autocomplete="off" autocapitalize="none" spellcheck="false"
+        aria-label="前端端口或地址" placeholder="输入端口或地址" aria-describedby="switch-problem">
+      <button type="submit" class="icon" aria-label="连接" title="连接">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5v9H4m5-5-5 5 5 5"/></svg>
+      </button>
+    </form>
+    <p id="switch-problem" role="alert" hidden></p>
+  </section>
+  <dialog id="bind-dialog" lang="zh-CN" aria-labelledby="bind-title" aria-describedby="bind-message bind-url">
+    <h2 id="bind-title">确认连接</h2>
+    <p id="bind-message"></p>
+    <code id="bind-url"></code>
+    <div class="row">
+      <button id="bind-cancel" class="action">取消</button>
+      <button id="bind-confirm" class="action primary">连接并截图</button>
+    </div>
+  </dialog>
   <dialog id="launch-dialog" lang="zh-CN" aria-labelledby="launch-title">
     <h2 id="launch-title">启动项目预览</h2>
     <p id="launch-note"></p>
@@ -48,10 +78,10 @@
     <form id="connect">
       <div class="bar"><h2 id="source-title">连接项目</h2><button type="button" class="textlink" id="cancel">关闭</button></div>
       <div id="sources" hidden></div>
-      <div class="bar" id="address"><label for="url">本机页面地址</label>
+      <div class="bar" id="address"><label for="url">前端端口或地址</label>
         <button type="button" id="find" class="textlink">自动查找</button>
       </div>
-      <input id="url" required type="url" autocomplete="off" placeholder="http://localhost:5173">
+      <input id="url" required type="text" inputmode="url" enterkeyhint="go" spellcheck="false" autocomplete="off" autocapitalize="none" aria-describedby="problem" placeholder="输入端口或地址">
       <div id="suggestions" hidden></div>
       <p role="alert" id="problem" hidden></p>
       <button class="action primary" id="record" type="submit">连接项目</button>

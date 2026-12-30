@@ -94,12 +94,12 @@
 #start-preview {padding:0 18px;min-height:36px}
 #baseline {width:100%;min-height:0}
 #baseline img {max-height:48dvh;border:1px solid var(--line)}
-#launch-dialog {color:var(--txt);background:var(--bg);border:1px solid var(--line);width:min(410px,94vw);border-radius:12px;padding:18px;box-shadow:var(--float);overflow-wrap:anywhere}
-#launch-dialog::backdrop {background:var(--dim)}
-#launch-dialog h2 {font-size:16px}
-#launch-dialog p {font-size:13px;line-height:1.6;margin:12px 0}
-#launch-dialog code {display:block;padding:10px;background:var(--surface);border:1px solid var(--line);border-radius:6px;white-space:pre-wrap;line-height:1.6;font-size:13px}
-#launch-dialog .row {justify-content:flex-end;gap:8px;flex-wrap:wrap}
+:is(#launch-dialog,#bind-dialog) {color:var(--txt);background:var(--bg);border:1px solid var(--line);width:min(410px,94vw);border-radius:12px;padding:18px;box-shadow:var(--float);overflow-wrap:anywhere}
+:is(#launch-dialog,#bind-dialog)::backdrop {background:var(--dim)}
+:is(#launch-dialog,#bind-dialog) h2 {font-size:16px}
+:is(#launch-dialog,#bind-dialog) p {font-size:13px;line-height:1.6;margin:12px 0}
+:is(#launch-dialog,#bind-dialog) code {display:block;padding:10px;background:var(--surface);border:1px solid var(--line);border-radius:6px;white-space:pre-wrap;line-height:1.6;font-size:13px}
+:is(#launch-dialog,#bind-dialog) .row {justify-content:flex-end;gap:8px;flex-wrap:wrap}
 @container main (max-width:620px) {
   #rail .left {gap:4px}
 }
@@ -131,4 +131,59 @@
 }
 @container main (max-width:298px) {
   #rail:has(#back-to-feed) #quick-refresh {padding-inline:5px}
+}
+
+#entry {width:min(350px,100%);display:flex;gap:8px;flex-direction:column}
+#entry input {display:block;border:1px solid var(--control);border-radius:7px;padding:9px 10px;
+  background:var(--surface);color:var(--txt);min-width:0;width:100%;font-size:14px;line-height:20px}
+#entry input::placeholder {color:var(--sub)}
+#entry input:focus-visible {outline:2px solid var(--txt);outline-offset:1px}
+#entry button {min-height:36px}
+#entry:not([hidden]) ~ #wait-buttons .action {min-height:32px;font-size:13px;color:var(--secondary);background:transparent;border-color:transparent;box-shadow:none}
+#entry:not([hidden]) ~ #wait-buttons .action:hover {color:var(--txt);background:var(--hover)}
+#bind-dialog .row {margin-top:16px}
+#bind-dialog code {overflow-wrap:anywhere}
+@media(max-width:315px){#bind-dialog {padding:12px}}
+
+/* Keep the page title as the one entry point for switching previews. */
+#switch-trigger {display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:32px;
+  border-radius:7px;padding:0 6px;font-size:14px;font-weight:550;min-width:30px}
+#switch-trigger > svg {color:var(--sub)}
+#switch-trigger:is(:hover,[aria-expanded=true]) {background:var(--hover)}
+#switch-trigger:is(:hover,[aria-expanded=true]) > svg {color:var(--txt)}
+#wait-title #switch-trigger {font:inherit;padding:0 9px;max-width:calc(100vw - 40px)}
+#wait-title #switch-trigger > span:first-child {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#wait-title #switch-trigger > svg {flex:none}
+#rail #switch-trigger #topic {display:block;min-width:0}
+#switcher {position:fixed;z-index:90;width:min(292px,calc(100vw - 16px));overflow:auto;
+  background:var(--surface);color:var(--txt);border:1px solid var(--line);border-radius:10px;
+  padding:5px;box-shadow:var(--float);font-size:13px}
+#switch-list {max-height:min(212px,35vh);overflow:auto}
+#switch-list button {display:flex;align-items:center;gap:8px;width:100%;padding:7px 9px;
+  border-radius:6px;text-align:left;min-height:34px;line-height:1.45;font-weight:400}
+#switch-list button span:first-child {flex:0 0 15px}
+#switch-list button span:last-child {min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+#switch-list button[aria-current=true] {background:var(--hover);font-weight:550}
+#switch-list button:hover {background:var(--selected)}
+#switch-list button:focus-visible {outline-offset:-2px;background:var(--selected)}
+#switch-form {display:flex;align-items:center;gap:4px;padding:7px 4px 3px;
+  margin-top:5px;border-top:1px solid var(--line)}
+#switch-url {min-width:0;flex:1;height:32px;background:transparent;padding:0 7px;
+  border-radius:6px;border:1px solid transparent;outline:none;user-select:text}
+#switch-url:focus-visible {background:var(--bg);outline:2px solid var(--sub);outline-offset:-1px}
+#switch-url[aria-invalid=true]:focus-visible {outline-color:var(--red)}
+#switch-url[aria-invalid=true] {border-color:var(--red)}
+#switch-url::placeholder,#url::placeholder {color:var(--sub)}
+#switch-problem {color:var(--red);font-size:13px;margin:2px 10px 6px}
+@container main (max-width:460px) {
+  #rail:has(#switch-trigger) #quick-refresh span {display:none}
+  #rail:has(#switch-trigger) #quick-refresh {min-height:30px;padding-inline:7px}
+  #rail:has(#switch-trigger) #summary-count {display:none}
+}
+@container main (max-width:320px) {
+  #rail #switch-trigger {padding-inline:5px;gap:2px}
+  #rail:has(#switch-trigger) #quick-refresh {padding-inline:5px}
+}
+@container main (max-width:285px) {
+  #rail #switch-trigger #topic {display:none}
 }

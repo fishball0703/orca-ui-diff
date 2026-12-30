@@ -39,6 +39,19 @@ function collectLabels() {
     const text=label?.replace(/\s+/g,' ').trim()
     if(text && text.length<=24)labels.push([text,r.x,r.y,r.width,r.height,info])
   }
+  // Geometry only, after controls so a gallery cannot displace control labels.
+  // Do not read image URLs, alt text or the contents of a live region.
+  const media=document.querySelectorAll('img,svg,canvas,[role="img"]')
+  for(let i=0;i<Math.min(media.length,500) && labels.length<400;i++){
+    const node=media[i], r=node.getBoundingClientRect()
+    if(r.width<64 || r.height<48 || r.right<=0 || r.bottom<=0 || r.left>=innerWidth ||
+       node.closest('[hidden],[inert],[contenteditable],[role="textbox"],button,a[href]') ||
+       (node.checkVisibility && !node.checkVisibility({opacityProperty:true,visibilityProperty:true})))continue
+    const style=getComputedStyle(node)
+    if(style.visibility!=='visible' || style.opacity==='0')continue
+    const kind=node.closest('[role="status"]')?'状态插图':node.localName==='canvas'?'画布':'图像'
+    labels.push([kind,r.x,r.y,r.width,r.height,{source:'graphic'}])
+  }
   return labels
 }
 
@@ -61,6 +74,10 @@ function elements(items,width=Infinity,height=Infinity){
     if(a.length===6){
       if(!info || typeof info!=='object' || Array.isArray(info))continue
       const {tag,source,aria,noPlaceholder}=info
+      if(source==='graphic'){
+        if(['状态插图','画布','图像'].includes(label))result.push([...row,{source}])
+        continue
+      }
       // Preserve old label-only records and never forward arbitrary DOM properties.
       if(typeof tag==='string' && /^(?:input|button|a|label|h[1-4]|strong|div|span|li)$/.test(tag) &&
          (source==='aria' || (tag==='input' ? source==='placeholder' : source==='text'))){
@@ -104,12 +121,36 @@ function aligned([,x,y,w,h],[,l,t,width,height]){
     Math.min(Math.abs(x-l),Math.abs(x+w-l-width),Math.abs(x+w/2-l-width/2))<=2
 }
 
+const graphic = a=>a[5]?.source==='graphic'
+const controls = items=>items.filter(a=>!graphic(a))
+
+function nearby(region,items){
+  const {x,y,w,h}=region, cx=x+w/2, cy=y+h/2
+  let best, heading
+  for(const a of items){
+    const [,l,t,width,height,info]=a
+    if(graphic(a)){
+      if(cx>=l && cx<l+width && cy>=t && cy<t+height &&
+         w*h<=width*height*1.3 && (!best || width*height<best[3]*best[4]))best=a
+    }else if(/^h[1-4]$/.test(info?.tag) && t+height<=y && y-t-height<=180 &&
+        l<x+w+40 && l+width>x-40 && (!heading || t>heading[2]))heading=a
+  }
+  if(!best)return heading && heading[0].length<=18 ? heading[0]+'下方' : ''
+  const [name,l,t,width,height]=best
+  if(w*h>=width*height*.65)return name+' · 整体'
+  const col=Math.floor((cx-l)*3/width), row=Math.floor((cy-t)*3/height)
+  const part=[['左上','上方','右上'],['左侧','中央','右侧'],['左下','下方','右下']][row][col]
+  return name+' · '+part
+}
+
 function titles(regions,current,previous){
-  const next=elements(current), prior=elements(previous)
-  if(!regions.length || (!next.length && !prior.length))return []
+  const now=elements(current), old=elements(previous)
+  const next=controls(now), prior=controls(old)
+  if(!regions.length || (!now.length && !old.length))return []
   const before=matches(regions,prior)
   const oldNames=new Set(prior.map(a=>a[0])), newNames=new Set(next.map(a=>a[0]))
-  return matches(regions,next).map((row,i)=>{
+  const hints=new Map()
+  const result=matches(regions,next).map((row,i)=>{
     const names=[]
     const add=name=>{
       if(names.length<3 && !names.includes(name) && [...names,name].join('、').length<=25)names.push(name)
@@ -121,8 +162,19 @@ function titles(regions,current,previous){
       add(change && change.length<=25 ? change : label)
     }
     if(!names.length)for(const [label] of before[i])add(label)
-    return names.join('、')
+    if(names.length)return names.join('、')
+    const hint=nearby(regions[i],now) || nearby(regions[i],old)
+    if(hint){
+      if(!hints.has(hint))hints.set(hint,[])
+      hints.get(hint).push(i)
+    }
+    return hint
   })
+  // Number ambiguous hints in sidebar order without changing review IDs.
+  for(const [hint,ids] of hints)if(ids.length>1){
+    ids.forEach((id,i)=>result[id]=hint+' '+(i+1))
+  }
+  return result
 }
 
 // A short name alone is not proof of visible copy. In particular an input can
@@ -134,7 +186,7 @@ function visible([label,,,,,info]){
 }
 
 function contexts(regions,current,previous){
-  const next=elements(current),prior=elements(previous)
+  const next=controls(elements(current)),prior=controls(elements(previous))
   const before=matches(regions,prior)
   return matches(regions,next).map((row,i)=>{
     if(row.length!==1 || !row[0][5])return null

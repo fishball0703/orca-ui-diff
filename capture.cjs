@@ -23,19 +23,50 @@ function inputSource(url, demo) {
   return {target}
 }
 
+// Rasterizing a short diagonal can shift coverage at its blended edge. Require
+// unchanged light AND dark samples bracketing every changed tone. Solid fills,
+// straight rules, alpha changes and individual pixels are still edits.
+function edgeNoise(a,b,box) {
+  const w=box.r-box.l+1,h=box.b-box.t+1
+  if(box.count<4 || box.count>32 || w<2 || h<2 || w>12 || h>12)return false
+  const {width,height}=a
+  let min=Infinity,max=0
+  for(let y=box.t;y<=box.b;y++)for(let x=box.l;x<=box.r;x++){
+    const i=4*(y*width+x)
+    if(a.data.readUInt32BE(i)===b.data.readUInt32BE(i))continue
+    if(a.data[i+3]!==255 || b.data[i+3]!==255)return false
+    const d=a.data[i]-b.data[i]
+    if(Math.abs(d)>12 || Math.abs(a.data[i+1]-b.data[i+1]-d)>1 ||
+       Math.abs(a.data[i+2]-b.data[i+2]-d)>1)return false
+    min=Math.min(min,Math.abs(d));max=Math.max(max,Math.abs(d))
+    let low=255,high=0
+    for(let row=Math.max(0,y-2);row<=Math.min(height-1,y+2);row++){
+      for(let col=Math.max(0,x-2);col<=Math.min(width-1,x+2);col++){
+        const j=4*(row*width+col)
+        if(a.data[j+3]!==255 || a.data.readUInt32BE(j)!==b.data.readUInt32BE(j))continue
+        low=Math.min(low,a.data[j]);high=Math.max(high,a.data[j])
+      }
+    }
+    if(high-low<100 || Math.min(a.data[i],b.data[i])<=low || Math.max(a.data[i],b.data[i])>=high)return false
+  }
+  return max-min>=2
+}
+
 // Find connected changed tiles, but keep the exact pixel count and tight
 // bounds. A one-tile gap is allowed between characters in the same label.
-function changes(a, b) {
+function changes(a, b, site=false) {
   const {width, height} = b
   const size = 8, cols = Math.ceil(width / size), rows = Math.ceil(height / size)
   const tiles = new Array(rows * cols)
   let changed = 0
   for (let i = 0; i < b.data.length; i += 4) {
     if (a.data.readUInt32BE(i) === b.data.readUInt32BE(i)) continue
-    changed++
     const x = (i >> 2) % width, y = Math.floor((i >> 2) / width)
     const id = Math.floor(y / size) * cols + Math.floor(x / size)
-    const t = (tiles[id] ||= {l:x, r:x, t:y, b:y})
+    const t = (tiles[id] ||= {l:x, r:x, t:y, b:y, count:0, faint:site})
+    t.count++
+    if(t.faint && (a.data[i+3]!==b.data[i+3] || Math.abs(a.data[i]-b.data[i])>1 ||
+       Math.abs(a.data[i+1]-b.data[i+1])>1 || Math.abs(a.data[i+2]-b.data[i+2])>1))t.faint=false
     t.l = Math.min(t.l, x); t.r = Math.max(t.r, x); t.b = y
   }
   const regions = []
@@ -49,6 +80,7 @@ function changes(a, b) {
         for (let tx = Math.max(0,x-2); tx <= Math.min(cols-1,x+2); tx++) {
           const id = ty * cols + tx, cell = tiles[id]
           if (!cell) continue
+          box.count+=cell.count; box.faint&&=cell.faint
           box.l = Math.min(box.l, cell.l); box.r = Math.max(box.r, cell.r)
           box.t = Math.min(box.t, cell.t); box.b = Math.max(box.b, cell.b)
           tiles[id] = undefined
@@ -56,6 +88,10 @@ function changes(a, b) {
         }
       }
     }
+    // Tiny rounding differences around rasterized shadows can vary by one
+    // RGB level. Keep larger recolors and even a single high-contrast pixel.
+    if((box.faint && box.count<=64) || (site && edgeNoise(a,b,box)))continue
+    changed+=box.count
     regions.push({x:box.l, y:box.t, w:box.r - box.l + 1, h:box.b - box.t + 1})
   }
   return {changed, regions}
@@ -90,7 +126,14 @@ function padded(image, height) {
   return extended
 }
 
-function compare(id, imageBuffer, {out,base,profile,baseFile}) {
+function sameFrame(a,b,site){
+  if(a.equals(b))return true
+  if(!site)return false
+  const left=PNG.sync.read(a),right=PNG.sync.read(b)
+  return left.width===right.width && left.height===right.height && !changes(left,right,true).changed
+}
+
+function compare(id, imageBuffer, {out,base,profile,baseFile,site}) {
   let next = PNG.sync.read(imageBuffer)
   const {width} = next
   let before, baseBuffer, reason = 'missing'
@@ -116,7 +159,7 @@ function compare(id, imageBuffer, {out,base,profile,baseFile}) {
     imageBuffer = PNG.sync.write(next)
   }
   const {height} = next
-  const {changed,regions} = before ? changes(before,next) : {changed:0,regions:[]}
+  const {changed,regions} = before ? changes(before,next,site) : {changed:0,regions:[]}
   if (changed) fs.writeFileSync(path.join(out,id+'-base.png'),baseBuffer)
   fs.writeFileSync(path.join(out,id+'.png'),imageBuffer)
   fs.writeFileSync(path.join(out,id+'-diff.png'),changed ? highlight(next,regions) : imageBuffer)
@@ -126,12 +169,12 @@ function compare(id, imageBuffer, {out,base,profile,baseFile}) {
 }
 
 async function render(browser, source, opts, id, width, height) {
-  const {title,buffer,labels}=await browser.render(source,{width,height,fullPage:opts.profile.fullPage,limit:maxHeight(width)})
+  const {title,buffer,labels,links}=await browser.render(source,{width,height,fullPage:opts.profile.fullPage,limit:maxHeight(width)})
   const view=compare(id,buffer,opts)
   view.elements=elements(labels,view.width,buffer.readUInt32BE(20))
   const matched=titles(view.regions,view.elements)
   if(matched.some(Boolean))view.labels=matched
-  return {title,view}
+  return {title,view,links}
 }
 
 async function capture(opts, signal) {
@@ -149,7 +192,7 @@ async function capture(opts, signal) {
   try {
     async function frames(input,item) {
       const draw=([device,w,h]) => render(browser,input,{
-        out:opts.out, demo:opts.demo, profile:{fullPage:!opts.demo && fullPage},
+        out:opts.out, demo:opts.demo, site:!!opts.extend, profile:{fullPage:!opts.demo && fullPage},
         base:item.bases ? item.bases[device] : item.base
       },(item.tag||'')+device,w,h)
       // Decode full-page PNGs one at a time to cap peak memory.
@@ -162,11 +205,14 @@ async function capture(opts, signal) {
       const output={title:'',views:[],issues:[],checked:[]}
       for (const item of opts.pages) {
         const target=inputSource(item.url,false)
+        target.singlePage=item.singlePage===true
+        target.discover=!!opts.extend && !output.checked.length
         if (target.target.origin !== source.target.origin || !/^(?:p[0-9a-f]{8}-)?$/.test(item.tag))
           throw Error('不支持跨站页面')
         const path=target.target.pathname
+        let rows
         try {
-          const rows=await frames(target,item)
+          rows=await frames(target,item)
           output.title ||= rows[0].title
           output.checked.push(item.url)
           for (const frame of rows) output.views.push({...frame.view,url:item.url,path,tag:item.tag})
@@ -175,7 +221,9 @@ async function capture(opts, signal) {
           const msg=e.message.split('\n')[0]
           output.issues.push({path,error:/^(本地预览|预览地址|整页高度|系统 WebKit|当前系统未找到)/.test(msg)?msg:'截图失败，请检查本地服务。'})
           if (msg.includes('ERR_CONNECTION_REFUSED')) break
+          continue
         }
+        if(target.discover)await opts.extend(rows[0].links)
       }
       if (!output.views.length) throw Error(output.issues[0]?.error || '暂时没有可截图的页面。')
       return output
@@ -191,4 +239,4 @@ if (require.main === module) {
     e=>{console.error(e.message.split('\n')[0]);process.exitCode=1}
   )
 }
-module.exports = {capture,changes,compare,inputSource}
+module.exports = {capture,changes,sameFrame,compare,inputSource}

@@ -90,13 +90,22 @@ test('imports require the original review and matching rows, allow cancel, resto
     await p.keyboard.press('Escape')
     assert.deepEqual((await backup(p)).entries,before)
   }
+  // Legacy labels can be improved in the UI without invalidating a downloaded backup.
+  const list=join(a,'review.json')
+  const manifest=JSON.parse(await readFile(list,'utf8'))
+  for(const [i,row] of manifest.slice(0,2).entries())Object.assign(row,{
+    title:'中部',area:'首页',device:'desktop',before:manifest[0].before,after:manifest[0].after,
+    regions:[{x:10+i*20,y:10,w:8,h:8}]})
+  await writeFile(list,JSON.stringify(manifest))
   const original=await open(a)
+  assert.equal(await original.innerText('#title'),'中部 · 细节 1')
   await original.click('[data-choice="take"]')
   await original.click('#feedback')
   await original.fill('#note','<strong>old note</strong>')
   await original.click('#feedback')
   const file=await backup(original)
   assert.equal(file.entries['UI-01'].choice,'take')
+  assert.equal(file.changes[0].title,'中部')
   await original.close()
   const other=await open(b)
   await other.click('[data-choice="skip"]')

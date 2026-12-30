@@ -1,5 +1,6 @@
 // macOS: select existing preview listeners without probing ports or running project scripts.
 import { execFile } from 'node:child_process'
+import { bindingFor, dockerBindings, dockerListener, needsTab } from './docker.mjs'
 import { lstat, realpath, readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
@@ -85,7 +86,7 @@ async function frontend(command, cwd, root) {
   const base = directory ? await realpath(resolve(cwd, directory)).catch(() => null) : cwd
   if (!base || (directory && !await belongs(root,base))) return false
   const files = await readdir(base, {withFileTypes:true}).catch(() => [])
-  return files.some(file => file.isFile() && /^[^.]\S*\.html?$/i.test(file.name))
+  return files.some(file => file.isFile() && /^index\.html?$/.test(file.name))
 }
 
 async function sockets(port) {
@@ -118,14 +119,58 @@ export async function ownerFor(url) {
     const pids=[...new Set(rows.filter(s=>s.host==='*' || s.host===u.hostname || u.hostname==='localhost').map(s=>s.pid))]
     if(pids.length!==1)return null
     const entry=(await workingDirs(pids)).find(e=>e.pid===pids[0])
-    return entry ? {pid:entry.pid,root:await realpath(entry.cwd)} : null
+    if(!entry)return null
+    const owner={pid:entry.pid,root:await realpath(entry.cwd)}
+    if(rows.some(s=>s.pid===entry.pid && dockerListener(s.name))){
+      const binding=bindingFor(await dockerBindings(read),u.hostname,u.port || '80')
+      if(!binding)return null
+      owner.docker=binding.docker
+    }
+    return owner
   } catch { return null }
 }
 
-async function listeners(root) {
+// Only canonical in-project directories may establish project identity. A
+// regular mounted config or cache file is never a source directory.
+export async function dockerServers(workspace,rows,bindings) {
+  const {path:root,alias,others=[]}=workspace
+  async function appDir(name) {
+    if(!name || !isAbsolute(name))return null
+    const path=name.replace(/^\/host_mnt(?=\/)/,'')
+    if(!inside(root,path) && !(alias && inside(alias,path)))return null
+    const dir=await realpath(path).catch(()=>null)
+    if(!dir || !await belongs(root,dir) || !(await stat(dir).catch(()=>null))?.isDirectory())return null
+    if(others.some(p=>p!==root && inside(root,p) && inside(p,dir)))return null
+    return dir
+  }
+  const sites=[]
+  const seen=new Set()
+  for(const row of rows){
+    if(!dockerListener(row.name) || seen.has(row.port) ||
+       rows.some(other=>other.port===row.port && other.pid!==row.pid))continue
+    seen.add(row.port)
+    const binding=bindingFor(bindings,'localhost',row.port)
+    if(!binding || !rows.some(s=>s.port===row.port && (s.host==='*' || s.host===binding.host)))continue
+    const {host,port,docker,sources}=binding
+    // A source bind wins over a broad Compose directory. Conflicting roots
+    // (e.g. a nested worktree bind) require explicit manual confirmation.
+    const apps=new Set(await Promise.all(sources.map(appDir)))
+    if(apps.size>1)continue
+    const app=apps.size?[...apps][0]:await appDir(docker.projectDir)
+    if(!app)continue
+    sites.push({host,port,pid:row.pid,root:app,docker,needsTab:needsTab(bindings,docker)})
+  }
+  return sites
+}
+
+async function listeners(root,workspace) {
   const candidates = new Map()
   const owners = new Map()
-  for (const {pid,name,host,port} of await sockets()) {
+  const rows=await sockets()
+  const docker=rows.some(s=>dockerListener(s.name))
+    ? dockerBindings(read).then(bindings=>dockerServers({...workspace,path:root,alias:workspace.alias || workspace.path},rows,bindings)).catch(()=>[])
+    : []
+  for (const {pid,name,host,port} of rows) {
     if (+port < 1024 || +port > 65535) continue
     if (!owners.has(port)) owners.set(port,new Set())
     owners.get(port).add(pid)
@@ -147,7 +192,7 @@ async function listeners(root) {
     const port = ports.size === 1 ? ports.keys().next().value : cmd.match(/(?:--port|-p)[ =](\d+)\b/)?.[1]
     return ports.has(port) && owners.get(port).size===1 ? {host:ports.get(port),port,pid,root:cwd} : null
   }))
-  return urls.filter(Boolean)
+  return urls.filter(Boolean).concat(await docker)
 }
 
 // Prefer a loaded page for this exact worktree over the same server's guessed home page.
@@ -158,7 +203,7 @@ export function orderSites(workspace, servers, tabs) {
     // Keep its sibling paths as same-origin seeds, never as competing apps.
     if (!origins.has(server.port)) origins.set(server.port,u.origin)
     const url=origins.get(server.port)+u.pathname
-    if (!pages.has(url)) pages.set(url,{url,root:server.root,pid:server.pid,active})
+    if (!pages.has(url)) pages.set(url,{url,root:server.root,pid:server.pid,active,...(server.docker?{docker:server.docker}:{})})
   }
   const id = String(workspace.id || '').replace(/^worktree:/,'')
   for (const tab of [...tabs].sort((a,b) => Number(!!b.active) - Number(!!a.active))) {
@@ -169,15 +214,15 @@ export function orderSites(workspace, servers, tabs) {
       const u = new URL(tab.url)
       if (u.protocol !== 'http:' || !local.has(u.hostname) || u.username || u.password ||
           u.search || u.hash || /%2f|%5c/i.test(u.pathname)) continue
-      const server=servers.find(s => s.port === u.port && (s.host === u.hostname || u.hostname === 'localhost'))
-      if (!server)continue
+      const server=servers.find(s => s.port === (u.port || '80') && (s.host === u.hostname || u.hostname === 'localhost'))
+      if (!server || server.needsTab && !(tab.loaded===true || tab.httpStatus===200))continue
       const path = decodeURIComponent(u.pathname)
       if (path.length > 180 || /[^\p{L}\p{N}._/-]|\/\.|\/\/|[a-f\d]{16,}|[\w-]{32,}/iu.test(path) || denied.test(path) ||
           /\.[\w]+$/i.test(path) && !/\.html?$/i.test(path)) continue
       append(server,u,tab.active===true && (tab.loaded===true || tab.httpStatus===200))
     } catch { /* Invalid or incomplete tab. */ }
   }
-  for (const s of servers) if (!origins.has(s.port)) append(s,new URL('http://'+s.host+':'+s.port+'/'),false)
+  for (const s of servers) if (!s.needsTab && !origins.has(s.port)) append(s,new URL('http://'+s.host+':'+s.port+'/'),false)
   const all=[...pages.values()]
   if(all.length<=12)return all
   // A long tab history for one app must not hide a second running app.
@@ -190,6 +235,32 @@ export function orderSites(workspace, servers, tabs) {
   return first.concat(extra).slice(0,12)
 }
 
+// A loaded tab alone may suggest an address, never authorize a screenshot.
+// Reuse the same worktree, URL and route checks as verified previews.
+export async function portTabs(workspace,url){
+  const u=new URL(url)
+  const tabs=(await tabsFor(workspace)).filter(t=>{
+    try{return new URL(t.url).origin===u.origin}catch{return false}
+  })
+  return orderSites(workspace,[{host:u.hostname,port:u.port||'80',needsTab:true}],tabs).map(s=>s.url)
+}
+
+export function suggestedTab(workspace,tabs) {
+  const candidates=[]
+  for(const tab of tabs){
+    if(!tab.active)continue
+    try{
+      const u=new URL(tab.url)
+      candidates.push({host:u.hostname,port:u.port||'80',needsTab:true})
+    }catch{}
+  }
+  const pages=orderSites(workspace,candidates,tabs.filter(t=>t.active))
+  return pages.length===1 && pages[0].active ? pages[0].url : ''
+}
+export async function suggestURL(workspace){
+  return process.platform==='darwin'?suggestedTab(workspace,await tabsFor(workspace)):''
+}
+
 export function orderPreviews(workspace, servers, tabs) {
   return orderSites(workspace,servers,tabs).map(site=>site.url)
 }
@@ -200,7 +271,7 @@ export async function discoverSites(workspace) {
   try {
     const root = await realpath(workspace.path)
     if (root === '/' || root === homedir()) return []
-    const servers = await listeners(root)
+    const servers = await listeners(root,workspace)
     return servers.length ? orderSites(workspace,servers,await tabsFor(workspace)) : []
   } catch { return [] } // Missing tools or permissions: leave manual connection available.
 }

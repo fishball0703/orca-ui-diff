@@ -30,7 +30,7 @@ function checkedImport(raw) {
     const row = byId.get(item?.id);
     if (!row || seen.has(row.id) || !Object.hasOwn(raw.entries, row.id) ||
         !item.identity || item.identity !== DATA.bindings?.[row.id] ||
-        item.title !== row.title || item.area !== topics.get(row.topic) ||
+        item.title !== (row.originalTitle ?? row.title) || item.area !== topics.get(row.topic) ||
         !equal(item, raw.entries[row.id])) return blocked();
     seen.add(row.id);
   }

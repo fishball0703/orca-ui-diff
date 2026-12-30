@@ -1,10 +1,36 @@
 // Static hints only. Do not evaluate project code, start its server, or crawl links.
+import { request } from 'node:http'
 import { opendir, readFile, stat } from 'node:fs/promises'
 import { join, posix } from 'node:path'
 
-const limit = 12
+export const limit = 12
 const skip = /^(?:[._].*|node_modules|vendor|build|dist|coverage|storybook-static|target|out|test[s]?|fixtures|__tests__|e2e|docs|examples|test-results|playwright-report|worktrees|packages|apps|server|api|cache|tmp|private|secrets)$/i
 const action = /(?:^|[-_/])(?:api|admin|private|auth|oauth|logout|login|sign[-_]?(?:in|out|up)|callback|tokens?|secrets?|password|webhook|session|reset|revoke|remove|delete|destroy|purge|cancel|download|export|unsubscribe|confirm|verify|activate|shutdown|restart|install|debug|clear|pay|submit|退出|删除|注销)(?:$|[./_-])/i
+// Navigation is a hint from an untrusted renderer. Revalidate every route here.
+export function navigationURL(base,value){
+  if(typeof value!=='string'||value.length>540||/[?#\\\s]|%2f|%5c/i.test(value))return
+  try{
+    const u=new URL(value,base),path=decodeURIComponent(u.pathname)
+    if(u.origin!==new URL(base).origin||u.username||u.password||path.length>180||
+       /[^\p{L}\p{N}._/-]|\/\.|\/\/|[a-f\d]{16,}|[\w-]{32,}/iu.test(path)||
+       action.test(path)||/(?:^|[._/-])(?:settings|account|invite|redirect|oauth2|sso|log[-_](?:out|in)|create|save|update|edit|new|billing|purchase|checkout|switch|accept|join|退出|登录)(?:[._/-]|$)/i.test(path)||
+       /\.[\w]+$/i.test(path)&&!/\.html?$/i.test(path))return
+    return u.href
+  }catch{}
+}
+// Resolve one same-origin home redirect without visiting an auth endpoint.
+export async function homeRoute(url,signal){
+  if(new URL(url).pathname!=='/')return url
+  return new Promise(resolve=>{
+    const req=request(url,{method:'HEAD',agent:false,signal:AbortSignal.any([signal,AbortSignal.timeout(1600)])},res=>{
+      res.destroy()
+      const location=[301,302,303,307,308].includes(res.statusCode)&&res.headers.location
+      resolve(navigationURL(url,location)||url)
+    })
+    req.once('error',()=>resolve(url))
+    req.end()
+  })
+}
 const code = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|mdx|html?|css|scss|less|sass|styl|pcss)$/i
 const suffixes = ['', '.tsx', '.ts', '.jsx', '.js', '.mjs', '.vue', '.svelte', '.astro', '/index.tsx', '/index.ts', '/index.jsx', '/index.js', '/index.vue']
 

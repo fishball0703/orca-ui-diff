@@ -233,3 +233,38 @@ test('changing capture settings uses one explicit screenshot without resuming a 
   assert.equal(await page.isChecked('#include-mobile'),true)
   assert.equal(await page.isChecked('#full-page'),true)
 })
+
+test('site capture ignores only tiny rounding noise and retains visible edits',()=>{
+  const a=new PNG({width:128,height:32}),b=new PNG({width:128,height:32})
+  a.data.fill(255);b.data.fill(255)
+  b.data[0]=254
+  assert.equal(changes(a,b).changed,1)
+  assert.equal(changes(a,b,true).changed,0)
+  b.data[127*4]=253
+  assert.equal(changes(a,b,true).changed,1)
+  for(let i=0;i<65;i++)b.data[i*4]=254
+  assert.equal(changes(a,b,true).changed,66)
+})
+
+test('site filters subpixel diagonal coverage reversibly, without discarding small edits',()=>{
+  const a=new PNG({width:96,height:24})
+  a.data.fill(255)
+  // A diagonal edge has stable dark and light neighbours on either side.
+  const rows=[[43,90,234,255,255],[43,43,64,208,255],[43,43,43,48,172]]
+  const draw=(img,rows)=>rows.forEach((row,y)=>row.forEach((c,x)=>{
+    for(const line of [5+y,10-y])img.data.fill(c,4*(line*96+6+x),4*(line*96+6+x)+3)
+  }))
+  draw(a,rows)
+  const b=PNG.sync.read(PNG.sync.write(a))
+  draw(b,[[43,90,222,255,255],[43,43,55,198,255],[43,43,43,45,169]])
+  assert.equal(changes(a,b).changed,10)
+  assert.equal(changes(a,b,true).changed,0)
+  assert.equal(changes(b,a,true).changed,0)
+  // Single dot, tiny fill change, 1px rule, and an adjacent real edit.
+  b.data.writeUInt32BE(0x000000ff,4*45)
+  assert.equal(changes(a,b,true).changed,1)
+  for(let i=70;i<76;i++)b.data.fill(248,4*i,4*i+3)
+  assert.equal(changes(a,b,true).changed,7)
+  b.data.writeUInt32BE(0xf5f5f5ff,4*(6*96+13))
+  assert.ok(changes(a,b,true).changed>=8)
+})

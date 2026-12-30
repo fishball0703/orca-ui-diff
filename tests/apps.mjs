@@ -63,3 +63,27 @@ test('static projects restore through aliases, and a stale Update baseline is ig
   assert.equal(rejected.busy,false)
   assert.equal(rejected.version,resumed.version)
 })
+
+test('ignore an old guessed report without discarding its saved record',async t=>{
+  const dir=join(tmp,'stale')
+  await mkdir(dir)
+  await writeFile(join(dir,'assessment.html'),'<title>Report</title>')
+  const {remember,records}=await import('../connection.mjs')
+  const {history}=await import('../workspace.mjs')
+  const w={path:dir,alias:dir,id:'folder:stale',kind:'folder',name:'Stale'}
+  const baseOrigin='http://127.0.0.1:49570'
+  await remember({workspacePath:dir,path:dir,url:baseOrigin+'/assessment.html',baseOrigin,mode:'static'},true,'shot-123456')
+  assert.deepEqual(await history(w),[])
+  const worker=await import('../worker.mjs')
+  const handlers={}
+  worker.default({host:{async call(n){
+    if(n==='workspace.readContext')return {workspaceId:w.id,displayName:w.name}
+    if(n==='workspace.list')return {workspaces:[w]}
+  }},panels:{handle(k,f){handlers[k]=f},post(){}},log(){}})
+  t.after(worker.deactivate)
+  const model=await handlers.view()
+  assert.equal(model.idle,true)
+  assert.equal(model.url,'')
+  assert.equal(model.busy,false)
+  assert.equal((await records(dir))[0].last,'shot-123456')
+})
